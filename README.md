@@ -31,10 +31,11 @@ Two data acquisition modes are supported:
 - Tariff history with validity periods (recalculate at any time)
 - Consumption alerts via webhook (ntfy, Slack, Discord…)
 - **Awtrix NG clock notifications**: real-time charge events (start / live progress / end), multiple clocks, each choosing which notifications it receives
+- **Cabin preconditioning detection**: short morning sessions (cabin heating / defrost scheduled in the car) are told apart from real charges, with their own dashboard block — a clean proxy for how cold the mornings are
 - Monthly PDF reports
 - Vehicle page: specs, photo, cost per 100 km
 - Hourly frequency chart
-- CSV export, SQLite backup script
+- CSV export (all sessions, charges only, or preconditioning only), SQLite backup script
 
 ### Screenshots
 
@@ -113,6 +114,50 @@ MIT — see [LICENSE](LICENSE)
 - **Bannière "Charge en cours"** sur le Dashboard : tension · courant · puissance · énergie · durée (rafraîchi toutes les 5 s)
 - **Persistance restart-proof** : l'état de la session active (start_time + énergie) survit aux redémarrages du backend
 
+### Préconditionnement habitacle (v1.10+)
+
+Les sessions courtes du matin ne sont pas des charges : ce sont les cycles de
+chauffage/dégivrage programmés dans les minuteries de climatisation de la
+voiture. Elles sont détectées, séparées des vraies charges et agrégées à part.
+
+**Pourquoi l'ancrage se fait sur l'heure de fin.** Le manuel Nissan LEAF ZE1
+précise que le cycle *s'arrête* à l'heure de départ programmée, réglable par
+pas de 10 minutes. En revanche l'avance de déclenchement n'est pas documentée
+et varie avec le froid : sur un relevé réel, les débuts glissent de 05:21 à
+05:28 pour une fin qui ne bouge pas (05:52 → 05:54). C'est donc la **fin** qui
+identifie la session, et la **durée** — donc l'énergie — qui porte l'information
+météo.
+
+- **Règle calquée sur le tableau de bord de la voiture** : on y recopie les
+  heures de départ des minuteries (la LEAF en accepte deux)
+- **Garde-fous** durée et énergie : une vraie charge domestique fait 7 kWh
+  minimum, c'est le plafond en kWh qui fait le tri
+- **Détection automatique des créneaux** : « Analyser l'historique » repère les
+  heures de fin récurrentes et propose les valeurs à déclarer, plutôt que de
+  les saisir de mémoire
+- **Reclassement de l'historique** avec simulation préalable : le nombre de
+  changements est annoncé avant toute écriture
+- **Type forçable à la main** par session (`kind_locked`) : une session typée
+  manuellement n'est jamais réécrite par la règle
+- **Bloc Dashboard dédié** : KPI (sessions, énergie, coût, part de la conso) et
+  deux graphiques mensuels — énergie moyenne par session, qui suit le froid du
+  matin, et énergie totale
+
+> **Angle mort assumé.** Les matins où la voiture charge encore à l'heure du
+> préconditionnement, celui-ci s'ajoute à la session de charge en cours et
+> n'apparaît pas séparément — le manuel le dit : « si la minuterie de
+> chauffage-climatisation commence à fonctionner lorsque le véhicule est en
+> cours de chargement, la durée requise pour le chargement est plus longue ».
+> Les totaux de préconditionnement sont donc un **plancher**, pas une mesure
+> exhaustive.
+
+> **Pas de préconditionnement de batterie.** Contrairement à une Tesla, la LEAF
+> ne préchauffe pas son pack avant un trajet ou une charge rapide. Le
+> réchauffeur Li-ion est une sécurité anti-gel automatique, sans réglage
+> conducteur, qui ne s'arme qu'à −17 °C de température de batterie (arrêt à
+> −10 °C). Toute l'énergie de ces sessions part donc dans l'habitacle : le
+> signal est propre, sans confondant thermique.
+
 ### Import des données
 
 - Import manuel de fichiers `.xlsx` (drag & drop ou sélection)
@@ -147,18 +192,22 @@ MIT — see [LICENSE](LICENSE)
 - **Vues** : 30 jours, journalière, mensuelle
 - **Classement des mois** avec % HC, coût moyen/session, économies
 - **Récapitulatif annuel**
+- **Bloc préconditionnement habitacle** : KPI + énergie moyenne par session et énergie totale, par mois (deux graphiques distincts — les deux grandeurs n'ont pas le même ordre de grandeur, un axe commun écraserait la moyenne)
 
 ### Sessions
 
-- Tableau paginé avec filtres (statut de fin, plage de dates)
+- Tableau paginé avec filtres (statut de fin, **type de session**, plage de dates)
 - Chip visuel sur les sessions enregistrées automatiquement via UDP
-- Export CSV des sessions filtrées
+- Chip ❄ sur les sessions de préconditionnement, cadenas si le type a été forcé à la main
+- Édition d'une session : dates, énergie, et **type** (Automatique / Charge / Préconditionnement)
+- **Menu d'export CSV** : sessions affichées · charges uniquement · préconditionnement uniquement · tout l'historique sans filtre
 
 ### Paramètres
 
 - Édition des tarifs HC et HP (en c€/kWh)
 - Règles HC/HP configurables : jours entièrement HC, plages horaires (plusieurs fenêtres possibles)
 - Recalcul HC/HP + coûts sur l'historique complet en un clic
+- **Préconditionnement habitacle** : créneaux de départ, tolérance, plafonds durée/énergie, analyse d'historique et reclassement
 - Alertes consommation mensuelle (seuil kWh / €, webhook ntfy/Slack/Discord)
 
 ---
@@ -201,6 +250,7 @@ evstats/
 │   │   ├── database.py          # Connexion SQLite
 │   │   ├── parser.py            # Parsing XLSX → ParsedSession
 │   │   ├── tariff.py            # Calcul HC/HP (découpage minute-à-minute)
+│   │   ├── session_kind.py      # Détection préconditionnement habitacle (fonction pure)
 │   │   ├── udp_client.py        # Protocole UDP EVSEMaster (port 28376)
 │   │   └── charger_poller.py    # Poller asyncio : cache statut + détection sessions
 │   ├── migrate_utc_to_paris.py  # Migration one-shot : correction timezone UTC→Paris
@@ -215,9 +265,9 @@ evstats/
 │   │       ├── Dashboard.jsx    # Graphiques + KPIs + bannière charge en cours
 │   │       ├── Chargers.jsx     # Gestion des bornes + statut temps réel
 │   │       ├── Import.jsx       # Drag & drop xlsx
-│   │       ├── Sessions.jsx     # Tableau filtrable + export CSV
+│   │       ├── Sessions.jsx     # Tableau filtrable + menu d'export CSV
 │   │       ├── Vehicle.jsx      # Véhicule actif + KPIs/km
-│   │       └── Settings.jsx     # Configuration tarifs + règles HC/HP + alertes
+│   │       └── Settings.jsx     # Tarifs + règles HC/HP + préconditionnement + alertes
 │   ├── package.json
 │   ├── vite.config.js
 │   ├── nginx.conf
@@ -331,6 +381,8 @@ L'historique v1.0.0 → v1.9.0 est tagué rétroactivement.
 | end_status | TEXT | Motif de fin : Pull Plug / Fix Time / Power Down / UDP Auto |
 | start_user | TEXT | Initiateur : Clock / RFID / UDP Auto |
 | source | TEXT | `xlsx` (import manuel) ou `udp` (enregistrement automatique) |
+| kind | TEXT | `charge` ou `precond` (préconditionnement habitacle) — v1.10.0 |
+| kind_locked | BOOLEAN | Type forcé manuellement : la règle de détection ne le réécrit plus |
 
 ### `charger`
 
@@ -370,6 +422,32 @@ premier démarrage, puis sont ignorées.
 
 ---
 
+### `precondrule`
+
+Règle de détection du préconditionnement habitacle (singleton `id=1`, v1.10.0).
+Calquée sur le tableau de bord de la voiture : on y recopie les heures de départ
+programmées dans ses minuteries de climatisation.
+
+| Champ | Type | Défaut | Description |
+|---|---|---|---|
+| id | INTEGER PK | 1 | Singleton |
+| enabled | BOOLEAN | true | Interrupteur général de la détection |
+| departures | TEXT (JSON) | `["05:50"]` | Heures de fin attendues, format `HH:MM`. Liste vide → plus aucune détection |
+| tolerance_min | INTEGER | 10 | Écart admis entre la fin de session et l'heure déclarée |
+| max_duration_min | INTEGER | 120 | Plafond de durée (la clim à distance NissanConnect tourne jusqu'à 2 h) |
+| min_energy_kwh | FLOAT | 0.1 | Plancher d'énergie (seuil déjà appliqué par le poller) |
+| max_energy_kwh | FLOAT | 3.0 | Plafond d'énergie — c'est lui qui discrimine réellement |
+| updated_at | DATETIME | — | Dernière modification |
+
+La classification est appliquée aux trois points d'écriture — poller UDP, import
+XLSX, `PATCH /api/sessions/{id}` — par `session_kind.classify()`, fonction pure
+sans accès base, exactement comme `tariff.compute_tariff()`.
+
+> Modifier la règle n'altère pas l'historique : il faut appeler
+> `POST /api/sessions/reclassify` (bouton « Reclasser l'historique »).
+
+---
+
 ## API REST
 
 ### Sessions & stats
@@ -377,11 +455,16 @@ premier démarrage, puis sont ignorées.
 | Méthode | Endpoint | Description |
 |---|---|---|
 | POST | `/api/import` | Import d'un fichier .xlsx |
-| GET | `/api/sessions` | Liste paginée + filtres (end_status, start_date, end_date) |
-| GET | `/api/sessions/export` | Export CSV (mêmes filtres) |
+| GET | `/api/sessions` | Liste paginée + filtres (end_status, **kind**, start_date, end_date) |
+| GET | `/api/sessions/export` | Export CSV (mêmes filtres, colonne Type incluse) |
+| PATCH | `/api/sessions/{id}` | Corrige dates, énergie et/ou type (`kind`, `kind_locked`) |
+| DELETE | `/api/sessions/{id}` | Supprime une session |
+| GET | `/api/sessions/precond-analyze` | Créneaux de préconditionnement récurrents détectés dans l'historique |
+| POST | `/api/sessions/reclassify` | Rejoue la règle de détection (`?dry_run=true` pour simuler) |
 | GET | `/api/stats/daily` | Agrégats journaliers |
 | GET | `/api/stats/monthly` | Agrégats mensuels |
 | GET | `/api/stats/hourly` | Fréquence horaire |
+| GET | `/api/stats/precond` | Agrégats préconditionnement (`?group_by=month\|day`) |
 | GET | `/api/imports` | Historique des imports |
 
 ### Configuration
@@ -390,8 +473,9 @@ premier démarrage, puis sont ignorées.
 |---|---|---|
 | GET/PUT | `/api/config/tariff` | Tarifs actifs |
 | GET/POST | `/api/config/tariff/periods` | Historique des périodes tarifaires |
-| GET/PUT | `/api/config/tariff/rule` | Règles HC/HP configurables |
+| GET/PUT | `/api/config/tariff-rule` | Règles HC/HP configurables |
 | POST | `/api/config/tariff/recalculate` | Recalcul HC/HP + coûts sur tout l'historique |
+| GET/PUT | `/api/config/precond-rule` | Règle de détection du préconditionnement habitacle |
 | GET/PUT | `/api/alerts` | Seuils webhook + intervalle de suivi Awtrix |
 | POST | `/api/alerts/check` | Vérifie les seuils et envoie le webhook |
 | POST | `/api/alerts/awtrix-test` | Test de connexion d'une horloge (retourne la version du firmware) |

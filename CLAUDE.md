@@ -7,7 +7,7 @@ Contexte du projet pour les sessions Claude Code.
 **evstats** — Application de suivi des sessions de charge pour borne EVSE domestique.
 Stack : FastAPI (backend Python) + React + Vite (frontend) + Caddy (reverse proxy), le tout orchestré par Docker Compose.
 
-Version courante : voir `VERSION` (actuellement 1.9.0).
+Version courante : voir `VERSION` (actuellement 1.10.1).
 
 ## Déploiement
 
@@ -58,6 +58,7 @@ backend/app/
   models.py          — SQLModel : Charger, ChargingSession, TariffPeriod…
   database.py        — Engine SQLite
   tariff.py          — Calcul des tarifs HC/HP
+  session_kind.py    — Détection du préconditionnement habitacle (fonction pure)
   parser.py          — Import XLSX (historique)
   report.py          — Export/rapports
   awtrix_notifier.py — Notifications horloges Awtrix NG (multi-horloge)
@@ -136,6 +137,75 @@ Aucun risque de collision : awtrixng-mgr ne gère que les apps nommées `ng` +
   - Si delta > puissance_max × Δt × 2 : saut aberrant ignoré (ex. restart avec changement d'unité)
 - **Seuil minimum** : sessions < 0.1 kWh ignorées (filtrage des cycles DC-DC 12V post-charge)
 - **Persistance** : `active_charges.json` survit aux restarts du container
+
+## Préconditionnement habitacle (v1.10.0)
+
+Les sessions courtes du matin sont les cycles de chauffage/dégivrage programmés
+dans les minuteries de climatisation de la voiture, pas des charges.
+
+### Ce que dit le manuel Nissan LEAF ZE1 (vérifié)
+
+- **Deux minuteries** de climatisation indépendantes, chacune avec heure, jours
+  et température cible.
+- L'heure réglée est l'heure de **fin** : « le système de chauffage-climatisation
+  est réglé pour s'arrêter à l'heure programmée de départ ». Réglage **par pas
+  de 10 minutes**.
+- **L'avance de déclenchement n'est pas documentée** et varie avec le froid :
+  les débuts glissent (05:21 → 05:28 observés) pour une fin stable
+  (05:52 → 05:54). D'où l'ancrage sur la fin, jamais sur le début.
+- Fonctionne **câble branché uniquement**, et dans ce cas « l'énergie électrique
+  provenant de la batterie au lithium-ion n'est pas utilisée » → l'énergie passe
+  par la borne, donc evstats la voit.
+- La clim à distance (NissanConnect) peut tourner **jusqu'à 2 h** câble branché,
+  d'où `max_duration_min = 120`.
+
+> **Pas de préconditionnement de batterie sur la LEAF**, contrairement à Tesla.
+> Le réchauffeur Li-ion est une sécurité anti-gel automatique, sans réglage
+> conducteur (absent du menu « Réglages EV »), armée à −17 °C de température
+> **de batterie**, coupée à −10 °C. Il ne produit pas de session courte, et
+> l'ancrage sur l'heure de fin l'exclut de toute façon. Toute l'énergie de ces
+> sessions part donc dans l'habitacle : pas de confondant thermique.
+
+### Règle de détection (`session_kind.py` + table `precondrule`)
+
+Toutes les conditions en ET :
+
+1. fin de session à ± `tolerance_min` d'un créneau déclaré (comparaison
+   circulaire sur 24 h, gère le passage par minuit) ;
+2. durée ≤ `max_duration_min` ;
+3. `min_energy_kwh` ≤ énergie ≤ `max_energy_kwh`.
+
+C'est le **plafond en énergie** qui discrimine réellement : une vraie charge
+domestique fait 7 kWh minimum.
+
+`classify()` est une fonction pure sans accès base, même rôle et même câblage
+que `tariff.compute_tariff()` — appelée aux trois points d'écriture : poller
+UDP, import XLSX, `PATCH /api/sessions/{id}`.
+
+### Points d'attention
+
+- **`kind_locked`** : type forcé à la main, jamais réécrit par la règle. C'est
+  la soupape qui dispense la règle d'être parfaite.
+- **Modifier la règle n'altère pas l'historique** : il faut
+  `POST /api/sessions/reclassify` (dry-run disponible via `?dry_run=true`).
+- **Le classement initial** se déclenche une seule fois, à la création du
+  singleton `precondrule` au premier démarrage en v1.10.0.
+- **Arrondi vers le bas** sur la grille de 10 min dans l'analyse de créneaux :
+  le décalage entre l'arrêt réel de la clim et l'horodatage de fin de session
+  est toujours positif (descente de conso + `CHARGE_END_CONFIRMS` lectures).
+  Une fin à 05:56 correspond à un réglage de 05:50, pas de 06:00.
+- **Les totaux sont un plancher** : les matins où la voiture charge encore, le
+  préconditionnement se fond dans la session en cours et n'est pas compté.
+- **Régler les créneaux sur les données, pas de mémoire** :
+  `GET /api/sessions/precond-analyze` les détecte. Sur la borne réelle, il a
+  trouvé 05:50 (16 sessions, 0.97 kWh, 31 min) et invalidé un 06:20 supposé.
+
+### Graphiques
+
+Deux graphiques **distincts**, jamais un double axe : l'énergie mensuelle
+(dizaines de kWh) et la moyenne par session (~1 kWh) n'ont pas le même ordre de
+grandeur, un axe commun écraserait la moyenne — qui est justement la métrique
+utile, puisqu'à nombre de trajets variable elle ne dépend que du froid.
 
 ## Données véhicules
 
