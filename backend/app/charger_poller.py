@@ -47,8 +47,9 @@ from typing import Dict, Optional
 from sqlmodel import Session, select
 
 from .database import engine
-from .models import AlertConfig, Charger, ChargingSession, TariffPeriod, TariffRule
+from .models import AlertConfig, Charger, ChargingSession, TariffPeriod, TariffRule, PrecondRule
 from .tariff import TariffRuleConfig, HcWindow, compute_tariff, DEFAULT_PRICE_HC, DEFAULT_PRICE_HP
+from .session_kind import PrecondRuleConfig, classify as classify_kind
 from . import udp_client
 from . import awtrix_notifier
 
@@ -156,6 +157,31 @@ def _get_tariff_rule_config(db: Session) -> TariffRuleConfig:
         return TariffRuleConfig()
 
 
+def _get_precond_rule_config(db: Session) -> PrecondRuleConfig:
+    """
+    Règle de détection du préconditionnement habitacle (v1.10.0).
+    Duplique volontairement get_precond_rule_config() de main.py : le poller ne
+    peut pas importer main (dépendance circulaire), comme pour les tarifs.
+    """
+    rule = db.get(PrecondRule, 1)
+    if rule is None:
+        return PrecondRuleConfig()
+    try:
+        departures = json.loads(rule.departures)
+        if not isinstance(departures, list):
+            raise ValueError("departures n'est pas une liste")
+        return PrecondRuleConfig(
+            departures=[str(d) for d in departures],
+            tolerance_min=rule.tolerance_min,
+            max_duration_min=rule.max_duration_min,
+            min_energy_kwh=rule.min_energy_kwh,
+            max_energy_kwh=rule.max_energy_kwh,
+            enabled=rule.enabled,
+        )
+    except Exception:
+        return PrecondRuleConfig()
+
+
 # ── Persistance des sessions actives (survit aux restarts) ───────────────────
 
 def _persist_active_charges():
@@ -218,6 +244,8 @@ def _save_charge_session(charger: ChargerSnapshot, charge: ActiveCharge, end_tim
 
         rule_config   = _get_tariff_rule_config(db)
         tariff_result = compute_tariff(charge.start_time, end_time, energy_kwh, rule=rule_config)
+        kind          = classify_kind(charge.start_time, end_time, energy_kwh,
+                                      rule=_get_precond_rule_config(db))
         price_hc, price_hp = _get_tariff_for_date(db, charge.start_time.date())
         cost_eur = round(tariff_result.hc_kwh * price_hc + tariff_result.hp_kwh * price_hp, 4)
 
@@ -234,12 +262,13 @@ def _save_charge_session(charger: ChargerSnapshot, charge: ActiveCharge, end_tim
             end_status="UDP Auto",
             start_user="UDP Auto",
             source="udp",
+            kind=kind,
         )
         db.add(session)
         db.commit()
         print(f"[poller] Session enregistrée : borne={charger.name} "
               f"{charge.start_time.strftime('%H:%M')}→{end_time.strftime('%H:%M')} "
-              f"{energy_kwh:.3f} kWh {cost_eur:.4f} €", flush=True)
+              f"{energy_kwh:.3f} kWh {cost_eur:.4f} € [{kind}]", flush=True)
         return cost_eur
 
 

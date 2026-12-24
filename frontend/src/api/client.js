@@ -55,7 +55,7 @@ export async function deleteSession(id) {
 /**
  * Construit l'URL de téléchargement CSV avec les filtres actifs.
  * Utilisé directement dans un attribut href (pas de fetch).
- * @param {Object} params - { end_status, start_date, end_date }
+ * @param {Object} params - { end_status, start_date, end_date, kind }
  * @returns {string} URL relative vers /api/sessions/export
  */
 export function buildExportUrl(params = {}) {
@@ -63,6 +63,7 @@ export function buildExportUrl(params = {}) {
   if (params.end_status) q.set('end_status', params.end_status)
   if (params.start_date) q.set('start_date', params.start_date)
   if (params.end_date)   q.set('end_date', params.end_date)
+  if (params.kind)       q.set('kind', params.kind)
   return `/api/sessions/export?${q.toString()}`
 }
 
@@ -174,6 +175,51 @@ export async function fetchHourlyStats() {
   const { data } = await api.get('/stats/hourly')
   return data
 }
+
+// ── Préconditionnement habitacle (v1.10.0) ───────────────────────────────────
+
+/**
+ * Règle de détection du préconditionnement (heures de départ programmées
+ * dans les minuteries de climatisation de la voiture).
+ * @returns {Promise<{enabled, departures, tolerance_min, max_duration_min, min_energy_kwh, max_energy_kwh, updated_at}>}
+ */
+export async function fetchPrecondRule() {
+  const { data } = await api.get('/config/precond-rule')
+  return data
+}
+
+export async function updatePrecondRule(payload) {
+  const { data } = await api.put('/config/precond-rule', payload)
+  return data
+}
+
+/**
+ * Analyse l'historique et propose les créneaux récurrents détectés.
+ * @returns {Promise<{candidates, clusters, suggested_departures}>}
+ */
+export async function analyzePrecondSlots() {
+  const { data } = await api.get('/sessions/precond-analyze')
+  return data
+}
+
+/**
+ * Rejoue la règle sur tout l'historique.
+ * @param {boolean} dryRun - true = simulation, rien n'est écrit en base
+ */
+export async function reclassifySessions(dryRun = false) {
+  const { data } = await api.post('/sessions/reclassify', null, { params: { dry_run: dryRun } })
+  return data
+}
+
+/**
+ * Agrégats des sessions de préconditionnement.
+ * @param {'month'|'day'} groupBy
+ */
+export async function fetchPrecondStats(groupBy = 'month') {
+  const { data } = await api.get('/stats/precond', { params: { group_by: groupBy } })
+  return data
+}
+
 
 // ── Alertes (V2) ─────────────────────────────────────────────────────────────
 

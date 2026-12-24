@@ -11,6 +11,7 @@ Tables :
   - vehicle           : véhicules électriques avec specs (V2)
   - charger           : bornes de recharge configurées (intégration UDP directe) (V2)
   - awtrix_clock      : horloges Awtrix NG destinataires des notifications (v1.9.0)
+  - precond_rule      : règle de détection du préconditionnement habitacle (v1.10.0)
 """
 
 from datetime import datetime, date
@@ -43,6 +44,13 @@ class ChargingSession(SQLModel, table=True):
     end_status: str  # "Pull Plug", "Fix Time", "Power Down", "UDP Auto", ou hash RFID
     start_user: str  # "Clock", "UDP Auto", ou hash RFID
     source:     str  = Field(default="xlsx")  # "xlsx" ou "udp" (v1.5.0+)
+
+    # Type de session (v1.10.0) — voir session_kind.py
+    #   "charge"  : charge de traction normale
+    #   "precond" : préconditionnement de l'habitacle (chauffage / dégivrage)
+    # kind_locked : type forcé manuellement → la règle ne le réécrit plus jamais.
+    kind:        str  = Field(default="charge", index=True)
+    kind_locked: bool = Field(default=False)
 
 
 class ImportLog(SQLModel, table=True):
@@ -224,3 +232,32 @@ class AwtrixClock(SQLModel, table=True):
     notify_update:  bool = Field(default=True)     # app persistante pendant la charge
     notify_end:     bool = Field(default=True)     # notification de fin de charge
     updated_at:     datetime = Field(default_factory=datetime.now)
+
+
+class PrecondRule(SQLModel, table=True):
+    """
+    Règle de détection du préconditionnement habitacle (singleton id=1, v1.10.0).
+
+    Calquée sur le tableau de bord de la Nissan LEAF : on y recopie les heures
+    de départ programmées dans les deux minuteries de climatisation de la
+    voiture. L'heure réglée dans la voiture est l'heure de FIN du cycle, et
+    c'est elle qui sert d'ancrage — l'avance de déclenchement n'est pas
+    documentée par le constructeur et varie avec la température extérieure.
+
+    departures : JSON array d'heures "HH:MM", ex: ["05:50", "06:20"].
+                 Liste vide → plus aucune session classée en précond.
+    tolerance_min : écart toléré entre la fin de session et l'heure déclarée.
+                    Couvre la grille de réglage de 10 min de la voiture et le
+                    délai de détection de fin de charge du poller.
+
+    Après modification, POST /api/sessions/reclassify rejoue la règle sur tout
+    l'historique (les sessions kind_locked sont préservées).
+    """
+    id:               int      = Field(default=1, primary_key=True)
+    enabled:          bool     = Field(default=True)
+    departures:       str      = Field(default='["05:50", "06:20"]')
+    tolerance_min:    int      = Field(default=10)
+    max_duration_min: int      = Field(default=120)
+    min_energy_kwh:   float    = Field(default=0.1)
+    max_energy_kwh:   float    = Field(default=3.0)
+    updated_at:       datetime = Field(default_factory=datetime.now)

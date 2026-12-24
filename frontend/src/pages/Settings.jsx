@@ -9,22 +9,29 @@
  *  1. "Ajouter une période" → renseigner date, HC, HP, libellé
  *  2. "Recalculer" → applique les bons tarifs historiques à toutes les sessions
  *  3. Supprimer une période si erreur de saisie
+ *
+ * v1.10.0 : section « Préconditionnement habitacle » — déclaration des heures
+ * de départ programmées dans les minuteries de climatisation de la voiture,
+ * détection automatique des créneaux récurrents, reclassement de l'historique.
  */
 import React, { useState, useEffect, useCallback } from 'react'
 import {
   Box, Typography, Paper, TextField, Button, Alert, CircularProgress,
   Divider, Grid, Chip, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, IconButton, Dialog, DialogTitle, DialogContent,
-  DialogActions, Checkbox, FormControlLabel, FormGroup,
+  DialogActions, Checkbox, FormControlLabel, FormGroup, Switch, Tooltip,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import DeleteIcon from '@mui/icons-material/Delete'
 import RecyclingIcon from '@mui/icons-material/Recycling'
 import SaveIcon from '@mui/icons-material/Save'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
+import AcUnitIcon from '@mui/icons-material/AcUnit'
+import QueryStatsIcon from '@mui/icons-material/QueryStats'
 import {
   fetchTariffConfig, fetchTariffPeriods, addTariffPeriod,
   deleteTariffPeriod, recalculateCosts, fetchTariffRule, updateTariffRule,
+  fetchPrecondRule, updatePrecondRule, analyzePrecondSlots, reclassifySessions,
 } from '../api/client'
 
 const DAY_LABELS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
@@ -368,6 +375,9 @@ export default function Settings() {
         </Paper>
       )}
 
+      {/* Préconditionnement habitacle (v1.10.0) */}
+      <PrecondSettings />
+
       {/* Dialog ajout période */}
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Nouvelle période tarifaire</DialogTitle>
@@ -402,5 +412,320 @@ export default function Settings() {
         </DialogActions>
       </Dialog>
     </Box>
+  )
+}
+
+
+/**
+ * Section « Préconditionnement habitacle » (v1.10.0).
+ *
+ * La Nissan LEAF dispose de deux minuteries de climatisation ; l'heure qu'on y
+ * règle est l'heure de FIN du cycle (« heure de départ »), par pas de 10 min.
+ * On recopie ici ces heures : la détection compare la fin de chaque session
+ * à ces créneaux, à la tolérance près.
+ *
+ * L'avance de déclenchement n'étant pas documentée par Nissan et variant avec
+ * le froid, le bouton « Analyser l'historique » permet de régler les créneaux
+ * sur les données réelles plutôt que de mémoire.
+ */
+function PrecondSettings() {
+  const [rule, setRule]         = useState(null)
+  const [newDeparture, setNewDeparture] = useState('05:50')
+  const [saving, setSaving]     = useState(false)
+  const [msg, setMsg]           = useState(null)
+  const [err, setErr]           = useState(null)
+
+  const [analysis, setAnalysis]       = useState(null)
+  const [analyzing, setAnalyzing]     = useState(false)
+  const [reclassifying, setReclassifying] = useState(false)
+  const [preview, setPreview]         = useState(null)   // résultat du dry-run
+
+  useEffect(() => {
+    fetchPrecondRule().then(setRule).catch(() => setErr('Impossible de charger la règle de préconditionnement'))
+  }, [])
+
+  const patch = (changes) => setRule((r) => ({ ...r, ...changes }))
+
+  const addDeparture = () => {
+    if (!/^\d{2}:\d{2}$/.test(newDeparture)) return
+    if (rule.departures.includes(newDeparture)) return
+    patch({ departures: [...rule.departures, newDeparture].sort() })
+  }
+
+  const removeDeparture = (dep) =>
+    patch({ departures: rule.departures.filter((d) => d !== dep) })
+
+  const handleSave = async () => {
+    setSaving(true); setErr(null); setMsg(null); setPreview(null)
+    try {
+      const saved = await updatePrecondRule({
+        enabled:          rule.enabled,
+        departures:       rule.departures,
+        tolerance_min:    Number(rule.tolerance_min),
+        max_duration_min: Number(rule.max_duration_min),
+        min_energy_kwh:   Number(rule.min_energy_kwh),
+        max_energy_kwh:   Number(rule.max_energy_kwh),
+      })
+      setRule(saved)
+      setMsg('Règle enregistrée. Lancez « Reclasser l\u2019historique » pour l\u2019appliquer aux sessions existantes.')
+    } catch (e) {
+      setErr(e?.response?.data?.detail || 'Erreur lors de l\u2019enregistrement')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleAnalyze = async () => {
+    setAnalyzing(true); setErr(null); setMsg(null)
+    try {
+      setAnalysis(await analyzePrecondSlots())
+    } catch {
+      setErr('Erreur lors de l\u2019analyse de l\u2019historique')
+    } finally {
+      setAnalyzing(false)
+    }
+  }
+
+  const applySuggested = () => {
+    patch({ departures: [...analysis.suggested_departures] })
+    setMsg('Créneaux détectés appliqués — pensez à enregistrer la règle.')
+  }
+
+  // Deux temps : simulation, puis écriture après confirmation.
+  const handleReclassify = async (confirmed) => {
+    setReclassifying(true); setErr(null); setMsg(null)
+    try {
+      const res = await reclassifySessions(!confirmed)
+      if (confirmed) {
+        setPreview(null)
+        setMsg(`Historique reclassé : ${res.changed} changement(s), ${res.precond} session(s) de préconditionnement au total.`)
+      } else {
+        setPreview(res)
+      }
+    } catch {
+      setErr('Erreur lors du reclassement')
+    } finally {
+      setReclassifying(false)
+    }
+  }
+
+  if (!rule) return null
+
+  return (
+    <Paper sx={{ p: 3, borderRadius: 3, mt: 3 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
+        <AcUnitIcon sx={{ color: '#a855f7' }} />
+        <Typography variant="h6" fontWeight={600}>Préconditionnement habitacle</Typography>
+        <Box sx={{ flexGrow: 1 }} />
+        <FormControlLabel
+          control={
+            <Switch
+              checked={rule.enabled}
+              onChange={(e) => patch({ enabled: e.target.checked })}
+              sx={{ '& .Mui-checked': { color: '#a855f7' }, '& .Mui-checked + .MuiSwitch-track': { bgcolor: '#a855f7' } }}
+            />
+          }
+          label={<Typography variant="body2">{rule.enabled ? 'Activée' : 'Désactivée'}</Typography>}
+        />
+      </Box>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+        Les sessions courtes du matin correspondent au chauffage/dégivrage de l&apos;habitacle programmé
+        dans la voiture. Recopiez ici les <strong>heures de départ</strong> réglées dans les minuteries de
+        climatisation : le cycle s&apos;arrête à cette heure, c&apos;est donc la <strong>fin</strong> de session
+        qui sert de repère.
+      </Typography>
+
+      {/* Créneaux déclarés */}
+      <Typography variant="subtitle2" fontWeight={600} sx={{ mb: 1 }}>
+        Heures de départ programmées
+        <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
+          (la voiture en accepte deux, par pas de 10 min)
+        </Typography>
+      </Typography>
+
+      {rule.departures.length === 0 ? (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Aucun créneau — aucune session ne sera classée en préconditionnement.
+        </Typography>
+      ) : (
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1 }}>
+          {rule.departures.map((dep) => (
+            <Chip
+              key={dep} label={dep} onDelete={() => removeDeparture(dep)}
+              sx={{
+                bgcolor: 'rgba(124,58,237,0.14)', color: '#a855f7',
+                border: '1px solid rgba(168,85,247,0.45)', fontWeight: 600,
+                '& .MuiChip-deleteIcon': { color: '#a855f7' },
+              }}
+            />
+          ))}
+        </Box>
+      )}
+
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
+        <TextField
+          size="small" type="time" label="Heure de départ" value={newDeparture}
+          onChange={(e) => setNewDeparture(e.target.value)}
+          inputProps={{ step: 600 }}
+          InputLabelProps={{ shrink: true }} sx={{ width: 150 }}
+        />
+        <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={addDeparture}>
+          Ajouter le créneau
+        </Button>
+      </Box>
+
+      <Divider sx={{ my: 2.5 }} />
+
+      {/* Garde-fous */}
+      <Typography variant="subtitle2" fontWeight={600} sx={{ mb: 1.5 }}>
+        Critères de reconnaissance
+      </Typography>
+      <Grid container spacing={2} sx={{ mb: 1 }}>
+        <Grid item xs={6} sm={3}>
+          <TextField
+            fullWidth size="small" type="number" label="Tolérance (min)"
+            value={rule.tolerance_min} onChange={(e) => patch({ tolerance_min: e.target.value })}
+            inputProps={{ min: 0, step: 1 }}
+            helperText="Écart admis sur la fin"
+          />
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <TextField
+            fullWidth size="small" type="number" label="Durée max (min)"
+            value={rule.max_duration_min} onChange={(e) => patch({ max_duration_min: e.target.value })}
+            inputProps={{ min: 1, step: 5 }}
+            helperText="2 h via l'appli NissanConnect"
+          />
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <TextField
+            fullWidth size="small" type="number" label="Énergie min (kWh)"
+            value={rule.min_energy_kwh} onChange={(e) => patch({ min_energy_kwh: e.target.value })}
+            inputProps={{ min: 0, step: 0.1 }}
+          />
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <TextField
+            fullWidth size="small" type="number" label="Énergie max (kWh)"
+            value={rule.max_energy_kwh} onChange={(e) => patch({ max_energy_kwh: e.target.value })}
+            inputProps={{ min: 0, step: 0.5 }}
+            helperText="Une vraie charge fait 7 kWh+"
+          />
+        </Grid>
+      </Grid>
+
+      <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center', mt: 2 }}>
+        <Button
+          variant="contained"
+          startIcon={saving ? <CircularProgress size={16} /> : <SaveIcon />}
+          onClick={handleSave} disabled={saving}
+        >
+          Enregistrer la règle
+        </Button>
+        <Button
+          variant="outlined"
+          startIcon={analyzing ? <CircularProgress size={16} /> : <QueryStatsIcon />}
+          onClick={handleAnalyze} disabled={analyzing}
+        >
+          Analyser l&apos;historique
+        </Button>
+        <Button
+          variant="outlined" color="secondary"
+          startIcon={reclassifying ? <CircularProgress size={16} /> : <RecyclingIcon />}
+          onClick={() => handleReclassify(false)} disabled={reclassifying}
+        >
+          Reclasser l&apos;historique
+        </Button>
+      </Box>
+
+      {msg && <Alert severity="success" sx={{ mt: 2 }} onClose={() => setMsg(null)}>{msg}</Alert>}
+      {err && <Alert severity="error" sx={{ mt: 2 }} onClose={() => setErr(null)}>{err}</Alert>}
+
+      {/* Confirmation du reclassement (dry-run) */}
+      {preview && (
+        <Alert
+          severity={preview.changed > 0 ? 'warning' : 'info'}
+          sx={{ mt: 2 }}
+          action={preview.changed > 0 && (
+            <Button size="small" variant="contained" onClick={() => handleReclassify(true)} disabled={reclassifying}>
+              Appliquer
+            </Button>
+          )}
+        >
+          {preview.changed > 0
+            ? `${preview.changed} session(s) changeraient de type — ${preview.precond} seraient classées en préconditionnement.`
+            : 'Aucun changement : l\u2019historique correspond déjà à la règle.'}
+          {preview.locked_skipped > 0 && ` ${preview.locked_skipped} session(s) au type forcé seront préservées.`}
+        </Alert>
+      )}
+
+      {/* Créneaux détectés dans l'historique */}
+      {analysis && (
+        <Box sx={{ mt: 2.5 }}>
+          <Divider sx={{ mb: 2 }} />
+          <Typography variant="subtitle2" fontWeight={600} gutterBottom>
+            Créneaux détectés — {analysis.candidates} session(s) courte(s) analysée(s)
+          </Typography>
+          {analysis.clusters.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              Aucun créneau récurrent trouvé (il en faut au moins 3 à la même heure).
+              Élargissez les plafonds d&apos;énergie ou de durée si vos sessions sortent des critères.
+            </Typography>
+          ) : (
+            <>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Fin (arrondie)</TableCell>
+                      <TableCell align="right">Sessions</TableCell>
+                      <TableCell align="right">Moyenne (kWh)</TableCell>
+                      <TableCell align="right">Durée moy.</TableCell>
+                      <TableCell>Période observée</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {analysis.clusters.map((c) => (
+                      <TableRow key={c.departure} hover>
+                        <TableCell>
+                          <Chip
+                            label={c.departure} size="small"
+                            color={analysis.suggested_departures.includes(c.departure) ? 'secondary' : 'default'}
+                            variant={analysis.suggested_departures.includes(c.departure) ? 'filled' : 'outlined'}
+                          />
+                        </TableCell>
+                        <TableCell align="right">{c.sessions}</TableCell>
+                        <TableCell align="right">{c.avg_energy_kwh.toFixed(2)}</TableCell>
+                        <TableCell align="right">{Math.round(c.avg_duration_min)} min</TableCell>
+                        <TableCell sx={{ color: 'text.secondary', fontSize: '0.78rem' }}>
+                          {new Date(c.first_seen).toLocaleDateString('fr-FR')} → {new Date(c.last_seen).toLocaleDateString('fr-FR')}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+              {analysis.suggested_departures.length > 0 && (
+                <Tooltip title="Remplace les créneaux déclarés par ceux détectés">
+                  <Button size="small" variant="outlined" sx={{ mt: 1.5 }} onClick={applySuggested}>
+                    Appliquer les créneaux détectés ({analysis.suggested_departures.join(', ')})
+                  </Button>
+                </Tooltip>
+              )}
+            </>
+          )}
+        </Box>
+      )}
+
+      {/* Angle mort connu */}
+      <Box sx={{ display: 'flex', gap: 1, p: 1.5, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.04)', mt: 2.5 }}>
+        <InfoOutlinedIcon fontSize="small" sx={{ color: 'text.secondary', mt: 0.2, flexShrink: 0 }} />
+        <Typography variant="body2" color="text.secondary">
+          Les matins où la voiture <strong>charge encore</strong> à l&apos;heure du préconditionnement, celui-ci
+          s&apos;ajoute à la session de charge en cours et n&apos;apparaît pas séparément. Les totaux de
+          préconditionnement sont donc un plancher, pas une mesure exhaustive.
+        </Typography>
+      </Box>
+    </Paper>
   )
 }

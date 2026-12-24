@@ -3,6 +3,7 @@
  *
  * Filtres disponibles :
  *  - Statut de fin (Pull Plug / Fix Time / Power Down / Tous)
+ *  - Type de session (Charge / Préconditionnement habitacle) — v1.10.0
  *  - Date début / Date fin (filtre sur start_time)
  *
  * Pagination : côté serveur (le backend ne retourne que la page demandée).
@@ -20,6 +21,8 @@ import {
 } from '@mui/material'
 import DownloadIcon from '@mui/icons-material/Download'
 import WifiIcon from '@mui/icons-material/Wifi'
+import AcUnitIcon from '@mui/icons-material/AcUnit'
+import LockIcon from '@mui/icons-material/Lock'
 import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import { fetchSessions, buildExportUrl, patchSession, deleteSession } from '../api/client'
@@ -31,6 +34,13 @@ const STATUS_COLORS = {
 }
 
 const STATUS_OPTIONS = ['Tous', 'Pull Plug', 'Fix Time', 'Power Down']
+
+// Type de session (v1.10.0) — voir backend/app/session_kind.py
+const KIND_OPTIONS = [
+  { value: 'Tous',    label: 'Tous les types' },
+  { value: 'charge',  label: 'Charges' },
+  { value: 'precond', label: 'Préconditionnement' },
+]
 
 function formatDuration(minutes) {
   const h = Math.floor(minutes / 60)
@@ -49,6 +59,7 @@ export default function Sessions() {
   const [page, setPage] = useState(0)
   const [rowsPerPage, setRowsPerPage] = useState(20)
   const [endStatus, setEndStatus] = useState('Tous')
+  const [kind, setKind] = useState('Tous')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [data, setData] = useState({ total: 0, items: [] })
@@ -60,6 +71,7 @@ export default function Sessions() {
   const [editEnergy, setEditEnergy] = useState('')
   const [editStart, setEditStart] = useState('')
   const [editEnd, setEditEnd] = useState('')
+  const [editKind, setEditKind] = useState('auto')
   const [saving, setSaving] = useState(false)
 
   // Delete confirm
@@ -72,6 +84,7 @@ export default function Sessions() {
     try {
       const params = { page: page + 1, page_size: rowsPerPage }
       if (endStatus !== 'Tous') params.end_status = endStatus
+      if (kind !== 'Tous') params.kind = kind
       if (startDate) params.start_date = startDate
       if (endDate) params.end_date = endDate
       const d = await fetchSessions(params)
@@ -81,16 +94,18 @@ export default function Sessions() {
     } finally {
       setLoading(false)
     }
-  }, [page, rowsPerPage, endStatus, startDate, endDate])
+  }, [page, rowsPerPage, endStatus, kind, startDate, endDate])
 
   useEffect(() => { load() }, [load])
-  useEffect(() => { setPage(0) }, [endStatus, startDate, endDate])
+  useEffect(() => { setPage(0) }, [endStatus, kind, startDate, endDate])
 
   const openEdit = (s) => {
     setEditSession(s)
     setEditEnergy(String(s.energy_kwh))
     setEditStart(toLocalDatetimeInput(s.start_time))
     setEditEnd(toLocalDatetimeInput(s.end_time))
+    // 'auto' = la session suit la règle de détection automatique
+    setEditKind(s.kind_locked ? s.kind : 'auto')
   }
 
   const handleSave = async () => {
@@ -101,6 +116,9 @@ export default function Sessions() {
       if (!isNaN(newEnergy) && newEnergy !== editSession.energy_kwh) payload.energy_kwh = newEnergy
       if (editStart) payload.start_time = new Date(editStart).toISOString()
       if (editEnd)   payload.end_time   = new Date(editEnd).toISOString()
+      // 'auto' relâche le verrou → la règle reprend la main sur cette session
+      if (editKind === 'auto') payload.kind_locked = false
+      else                     payload.kind = editKind
       await patchSession(editSession.id, payload)
       setEditSession(null)
       load()
@@ -132,7 +150,7 @@ export default function Sessions() {
           variant="outlined"
           size="small"
           startIcon={<DownloadIcon />}
-          href={buildExportUrl({ end_status: endStatus !== 'Tous' ? endStatus : undefined, start_date: startDate || undefined, end_date: endDate || undefined })}
+          href={buildExportUrl({ end_status: endStatus !== 'Tous' ? endStatus : undefined, kind: kind !== 'Tous' ? kind : undefined, start_date: startDate || undefined, end_date: endDate || undefined })}
           download="sessions.csv"
         >
           Export CSV
@@ -142,7 +160,7 @@ export default function Sessions() {
       {/* Filtres */}
       <Paper sx={{ p: 2, mb: 3, borderRadius: 3 }}>
         <Grid container spacing={2} alignItems="center">
-          <Grid item xs={12} sm={4} md={3}>
+          <Grid item xs={12} sm={6} md={3}>
             <TextField
               select fullWidth size="small" label="Statut fin"
               value={endStatus} onChange={(e) => setEndStatus(e.target.value)}
@@ -150,14 +168,22 @@ export default function Sessions() {
               {STATUS_OPTIONS.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
             </TextField>
           </Grid>
-          <Grid item xs={12} sm={4} md={3}>
+          <Grid item xs={12} sm={6} md={3}>
+            <TextField
+              select fullWidth size="small" label="Type"
+              value={kind} onChange={(e) => setKind(e.target.value)}
+            >
+              {KIND_OPTIONS.map((k) => <MenuItem key={k.value} value={k.value}>{k.label}</MenuItem>)}
+            </TextField>
+          </Grid>
+          <Grid item xs={12} sm={6} md={3}>
             <TextField
               fullWidth size="small" label="Date début" type="date"
               InputLabelProps={{ shrink: true }}
               value={startDate} onChange={(e) => setStartDate(e.target.value)}
             />
           </Grid>
-          <Grid item xs={12} sm={4} md={3}>
+          <Grid item xs={12} sm={6} md={3}>
             <TextField
               fullWidth size="small" label="Date fin" type="date"
               InputLabelProps={{ shrink: true }}
@@ -232,6 +258,33 @@ export default function Sessions() {
                             }}
                           />
                         )}
+                        {s.kind === 'precond' && (
+                          <Tooltip title={s.kind_locked
+                            ? 'Préconditionnement habitacle — type forcé manuellement'
+                            : 'Préconditionnement habitacle (chauffage / dégivrage avant départ)'}>
+                            <Chip
+                              icon={<AcUnitIcon sx={{ fontSize: '12px !important' }} />}
+                              label="Précond." size="small"
+                              deleteIcon={<LockIcon sx={{ fontSize: '11px !important' }} />}
+                              onDelete={s.kind_locked ? () => {} : undefined}
+                              sx={{
+                                bgcolor: 'rgba(124,58,237,0.14)', color: '#a855f7',
+                                border: '1px solid rgba(168,85,247,0.45)',
+                                fontWeight: 600, fontSize: '0.65rem',
+                                '& .MuiChip-deleteIcon': { color: '#a855f7', cursor: 'default' },
+                              }}
+                            />
+                          </Tooltip>
+                        )}
+                        {s.kind === 'charge' && s.kind_locked && (
+                          <Tooltip title="Charge — type forcé manuellement">
+                            <Chip
+                              icon={<LockIcon sx={{ fontSize: '11px !important' }} />}
+                              label="Charge" size="small" variant="outlined"
+                              sx={{ fontWeight: 600, fontSize: '0.65rem', color: 'text.secondary' }}
+                            />
+                          </Tooltip>
+                        )}
                       </Box>
                     </TableCell>
                     <TableCell align="center">
@@ -294,6 +347,19 @@ export default function Sessions() {
             onChange={(e) => setEditEnergy(e.target.value)}
             fullWidth size="small"
           />
+          <TextField
+            select label="Type de session"
+            value={editKind}
+            onChange={(e) => setEditKind(e.target.value)}
+            fullWidth size="small"
+            helperText={editKind === 'auto'
+              ? 'Déterminé par la règle de détection (Paramètres)'
+              : 'Type forcé : la règle ne modifiera plus cette session'}
+          >
+            <MenuItem value="auto">Automatique</MenuItem>
+            <MenuItem value="charge">Charge</MenuItem>
+            <MenuItem value="precond">Préconditionnement</MenuItem>
+          </TextField>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setEditSession(null)}>Annuler</Button>

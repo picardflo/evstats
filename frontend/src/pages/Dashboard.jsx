@@ -8,6 +8,7 @@
  *  - Camembert HC/HP + graphique barres empilées HC/HP
  *  - Graphique coût réel + économies empilées
  *  - Graphique durée de charge
+ *  - Bloc préconditionnement habitacle (v1.10.0)
  *  - Tableau classement des mois (vue mensuelle uniquement)
  *
  * Données : fetchDailyStats() + fetchMonthlyStats() chargés une seule fois,
@@ -30,12 +31,22 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import BoltIcon from '@mui/icons-material/Bolt'
 import EvStationIcon from '@mui/icons-material/EvStation'
-import { fetchDailyStats, fetchMonthlyStats, fetchHourlyStats, checkAlerts, buildPdfReportUrl, fetchAllChargersLive, fetchActiveCharges } from '../api/client'
+import AcUnitIcon from '@mui/icons-material/AcUnit'
+import { fetchDailyStats, fetchMonthlyStats, fetchHourlyStats, checkAlerts, buildPdfReportUrl, fetchAllChargersLive, fetchActiveCharges, fetchPrecondStats } from '../api/client'
 
 // Plages HC/HP pour le fond du graphique horaire (lun-ven hors mer)
 const HC_HOURS = new Set([0,1,2,3,4,5,6,7,23]) // 23h30→07h30 approximé à l'heure
 
-const COLORS = { hc: '#00b4d8', hp: '#e85d04', cost: '#06d6a0', energy: '#ffd60a', savings: '#a855f7' }
+const COLORS = { hc: '#00b4d8', hp: '#e85d04', cost: '#06d6a0', energy: '#ffd60a', savings: '#a855f7', precond: '#a855f7' }
+
+// Libellé "2026-01" → "janv. 2026"
+function formatMonthLabel(period) {
+  const [y, m] = period.split('-')
+  if (!m) return period
+  const label = new Date(Number(y), Number(m) - 1, 1)
+    .toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' })
+  return label.replace('.', '')
+}
 
 function Trend({ current, previous, unit = '', invert = false }) {
   if (previous === 0 || current === previous) return <TrendingFlatIcon sx={{ fontSize: 18, color: 'text.secondary', verticalAlign: 'middle' }} />
@@ -133,6 +144,7 @@ export default function Dashboard() {
   const [allDaily, setAllDaily] = useState([])
   const [allMonthly, setAllMonthly] = useState([])
   const [hourly, setHourly] = useState([])
+  const [precond, setPrecond] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [yearFilter, setYearFilter] = useState('all')
@@ -143,12 +155,13 @@ export default function Dashboard() {
     setLoading(true)
     setError(null)
     try {
-      const [daily, monthly, hourlyData] = await Promise.all([
-        fetchDailyStats(), fetchMonthlyStats(), fetchHourlyStats(),
+      const [daily, monthly, hourlyData, precondData] = await Promise.all([
+        fetchDailyStats(), fetchMonthlyStats(), fetchHourlyStats(), fetchPrecondStats('month'),
       ])
       setAllDaily(daily)
       setAllMonthly(monthly)
       setHourly(hourlyData)
+      setPrecond(precondData)
       // Vérification silencieuse des alertes
       checkAlerts().catch(() => {})
     } catch {
@@ -474,6 +487,102 @@ export default function Dashboard() {
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
+            </Paper>
+          )}
+
+          {/* Préconditionnement habitacle (v1.10.0) */}
+          {precond && precond.total_sessions > 0 && (
+            <Paper sx={{ p: 3, borderRadius: 3, mb: 3 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', mb: 0.5 }}>
+                <AcUnitIcon sx={{ color: COLORS.precond, mr: 1 }} />
+                <Typography variant="h6" fontWeight={600}>Préconditionnement habitacle</Typography>
+                <InfoTooltip text="Sessions courtes du matin : chauffage et dégivrage de l'habitacle programmés dans les minuteries de la voiture. La LEAF ne préchauffe jamais sa batterie en conditions normales — toute cette énergie part dans l'habitacle. Les matins où la voiture charge encore à cette heure-là, le préconditionnement se fond dans la session de charge et n'est pas compté ici : ces totaux sont un plancher." />
+              </Box>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                Détail session par session dans l&apos;onglet Sessions, filtre «&nbsp;Préconditionnement&nbsp;».
+              </Typography>
+
+              {/* KPI */}
+              <Grid container spacing={2} sx={{ mb: 3 }}>
+                <Grid item xs={6} sm={4} md={2.4}>
+                  <StatCard label="Sessions" value={precond.total_sessions} unit="" color={COLORS.precond} />
+                </Grid>
+                <Grid item xs={6} sm={4} md={2.4}>
+                  <StatCard label="Énergie totale" value={precond.total_energy_kwh.toFixed(1)} unit="kWh" color={COLORS.precond} />
+                </Grid>
+                <Grid item xs={6} sm={4} md={2.4}>
+                  <StatCard
+                    label="Moyenne / session" value={precond.avg_kwh_per_session.toFixed(2)} unit="kWh"
+                    color={COLORS.precond} sub="Suit le froid du matin"
+                  />
+                </Grid>
+                <Grid item xs={6} sm={4} md={2.4}>
+                  <StatCard label="Coût cumulé" value={precond.total_cost_eur.toFixed(2)} unit="€" color={COLORS.cost} />
+                </Grid>
+                <Grid item xs={6} sm={4} md={2.4}>
+                  <StatCard
+                    label="Part de la conso" value={precond.share_of_energy_pct.toFixed(1)} unit="%"
+                    color="text.primary" sub="de l'énergie totale"
+                  />
+                </Grid>
+              </Grid>
+
+              {/* Deux graphiques distincts : les deux mesures n'ont pas le même ordre de
+                  grandeur (dizaines de kWh vs ~1 kWh), un axe commun écraserait la moyenne. */}
+              <Grid container spacing={3}>
+                <Grid item xs={12} md={6}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+                    <Typography variant="subtitle1" fontWeight={600}>Énergie moyenne par session (kWh)</Typography>
+                    <InfoTooltip text="La métrique à regarder : à nombre de trajets variable, elle ne dépend que du froid à chauffer. Elle monte en automne, culmine en janvier-février, s'effondre en été." />
+                  </Box>
+                  <ResponsiveContainer width="100%" height={240}>
+                    <BarChart data={precond.periods} margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                      <XAxis dataKey="period" tickFormatter={formatMonthLabel} tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} width={40} />
+                      <Tooltip cursor={{ fill: 'rgba(255,255,255,0.04)' }} content={({ active, payload }) => {
+                        if (!active || !payload?.length) return null
+                        const d = payload[0].payload
+                        return (
+                          <Paper sx={{ p: 1.5, borderRadius: 2, minWidth: 180 }}>
+                            <Typography variant="body2" fontWeight={700} gutterBottom>{formatMonthLabel(d.period)}</Typography>
+                            <Typography variant="body2">{d.avg_kwh_per_session.toFixed(2)} kWh en moyenne</Typography>
+                            <Typography variant="body2" color="text.secondary">{d.avg_duration_min} min en moyenne</Typography>
+                            <Typography variant="caption" color="text.secondary">{d.sessions} session(s)</Typography>
+                          </Paper>
+                        )
+                      }} />
+                      <Bar dataKey="avg_kwh_per_session" fill={COLORS.precond} radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </Grid>
+
+                <Grid item xs={12} md={6}>
+                  <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1 }}>
+                    Énergie totale par mois (kWh)
+                  </Typography>
+                  <ResponsiveContainer width="100%" height={240}>
+                    <BarChart data={precond.periods} margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                      <XAxis dataKey="period" tickFormatter={formatMonthLabel} tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} width={40} />
+                      <Tooltip cursor={{ fill: 'rgba(255,255,255,0.04)' }} content={({ active, payload }) => {
+                        if (!active || !payload?.length) return null
+                        const d = payload[0].payload
+                        return (
+                          <Paper sx={{ p: 1.5, borderRadius: 2, minWidth: 180 }}>
+                            <Typography variant="body2" fontWeight={700} gutterBottom>{formatMonthLabel(d.period)}</Typography>
+                            <Typography variant="body2">{d.energy_kwh.toFixed(2)} kWh</Typography>
+                            <Typography variant="body2" sx={{ color: COLORS.cost }}>{d.cost_eur.toFixed(2)} €</Typography>
+                            <Typography variant="caption" color="text.secondary">{d.sessions} session(s)</Typography>
+                          </Paper>
+                        )
+                      }} />
+                      <Bar dataKey="energy_kwh" fill={COLORS.precond} radius={[4, 4, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </Grid>
+              </Grid>
             </Paper>
           )}
 

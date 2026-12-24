@@ -630,6 +630,17 @@ git pull && docker compose up -d --build
 - [x] Dépendances frontend figées — `package-lock.json` committé et retour à `npm ci` (builds reproductibles)
 - [x] `pydantic` épinglé `<2.12` — sqlmodel 0.0.21 ne démarre plus avec les versions suivantes (un rebuild produisait un container mort)
 
+### v1.10.0
+- [x] **Détection du préconditionnement habitacle** — les sessions courtes du matin (chauffage/dégivrage programmé dans la voiture) sont identifiées et séparées des vraies charges
+  - règle calquée sur le tableau de bord de la LEAF : on y recopie les heures de départ des deux minuteries de climatisation
+  - l'ancrage se fait sur l'heure de **fin** de session : le manuel ZE1 précise que le cycle s'arrête à l'heure programmée, alors que l'avance de déclenchement n'est pas documentée et varie avec le froid
+  - garde-fous durée/énergie : une vraie charge domestique fait 7 kWh minimum, le plafond en kWh fait le tri
+  - type forçable à la main par session (`kind_locked`), jamais réécrit par la règle
+- [x] **Détection automatique des créneaux** — « Analyser l'historique » repère les heures de fin récurrentes (grille de 10 min des minuteries Nissan) et propose les créneaux à déclarer, plutôt que de les saisir de mémoire
+- [x] **Reclassement de l'historique** avec simulation préalable (`dry_run`) : nombre de changements annoncé avant écriture
+- [x] **Bloc Dashboard dédié** — KPI (sessions, énergie, coût, part de la conso) et deux graphiques mensuels : énergie moyenne par session (proxy du froid du matin) et énergie totale
+- [x] Chip ❄ et filtre par type dans la page Sessions, colonne Type dans l'export CSV
+
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)

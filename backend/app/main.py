@@ -8,6 +8,7 @@ Endpoints disponibles :
   GET    /api/stats/daily                     Agrégats journaliers
   GET    /api/stats/monthly                   Agrégats mensuels
   GET    /api/stats/hourly                    Fréquence horaire des sessions (V2)
+  GET    /api/stats/precond                   Stats préconditionnement habitacle (v1.10.0)
   GET    /api/imports                         Historique des imports
   GET    /api/config/tariff                   Tarif actif
   PUT    /api/config/tariff                   Mise à jour tarif actif (legacy)
@@ -17,6 +18,10 @@ Endpoints disponibles :
   DELETE /api/config/tariff/periods/{id}      Supprime une période (V2)
   GET    /api/config/tariff-rule              Règles HC/HP configurables (V2)
   PUT    /api/config/tariff-rule              Met à jour les règles HC/HP (V2)
+  GET    /api/config/precond-rule             Règle de détection précond (v1.10.0)
+  PUT    /api/config/precond-rule             Met à jour la règle précond (v1.10.0)
+  GET    /api/sessions/precond-analyze        Détecte les créneaux récurrents (v1.10.0)
+  POST   /api/sessions/reclassify             Rejoue la règle sur l'historique (v1.10.0)
   GET    /api/alerts                          Config alertes (V2)
   PUT    /api/alerts                          Met à jour config alertes (V2)
   POST   /api/alerts/check                    Vérifie et envoie alertes si seuil atteint (V2)
@@ -62,9 +67,13 @@ from pydantic import BaseModel
 from sqlmodel import Session, select, func
 
 from .database import create_db, get_session, engine
-from .models import ChargingSession, ImportLog, TariffConfig, TariffPeriod, TariffRule, AlertConfig, Vehicle, Charger, AwtrixClock
+from .models import ChargingSession, ImportLog, TariffConfig, TariffPeriod, TariffRule, AlertConfig, Vehicle, Charger, AwtrixClock, PrecondRule
 from .parser import parse_xlsx
 from .tariff import DEFAULT_PRICE_HC, DEFAULT_PRICE_HP, compute_tariff, TariffRuleConfig, HcWindow
+from .session_kind import (
+    KIND_CHARGE, KIND_PRECOND, KINDS, PrecondRuleConfig,
+    classify as classify_kind, is_candidate, floor_to_grid, format_hhmm, parse_hhmm,
+)
 from .report import generate_monthly_pdf
 from . import udp_client
 from . import charger_poller
@@ -107,6 +116,9 @@ def _migrate():
         "ALTER TABLE alertconfig ADD COLUMN awtrix_enabled INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE alertconfig ADD COLUMN awtrix_url TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE alertconfig ADD COLUMN awtrix_update_interval_min INTEGER NOT NULL DEFAULT 30",
+        # v1.10.0 : type de session (charge / préconditionnement habitacle)
+        "ALTER TABLE chargingsession ADD COLUMN kind TEXT NOT NULL DEFAULT 'charge'",
+        "ALTER TABLE chargingsession ADD COLUMN kind_locked INTEGER NOT NULL DEFAULT 0",
     ]
     with engine.connect() as conn:
         for stmt in migrations:
@@ -169,6 +181,19 @@ async def lifespan(app: FastAPI):
         alert = db.get(AlertConfig, 1)
         if alert is None:
             db.add(AlertConfig(id=1))
+
+        # PrecondRule (singleton) : règle de détection du préconditionnement.
+        # Sa création est le signal « première exécution en v1.10.0 » → on classe
+        # tout l'historique dans la foulée pour que la fonctionnalité soit
+        # immédiatement exploitable. Ne s'exécute qu'une fois.
+        precond = db.get(PrecondRule, 1)
+        if precond is None:
+            precond = PrecondRule(id=1)
+            db.add(precond)
+            db.commit()
+            n = _reclassify_sessions(db, get_precond_rule_config(db))
+            db.commit()
+            print(f"[migration] Préconditionnement : {n} session(s) détectée(s) sur l'historique", flush=True)
 
         db.commit()
 
@@ -241,10 +266,56 @@ def get_tariff_rule_config(db: Session) -> TariffRuleConfig:
         return TariffRuleConfig()
 
 
-def _apply_session_filters(query, end_status, start_date, end_date):
+def get_precond_rule_config(db: Session) -> PrecondRuleConfig:
+    """
+    Charge la règle de détection du préconditionnement depuis la base.
+    Fallback sur la règle par défaut si absente ou JSON invalide.
+    """
+    rule = db.get(PrecondRule, 1)
+    if rule is None:
+        return PrecondRuleConfig()
+    try:
+        departures = json.loads(rule.departures)
+        if not isinstance(departures, list):
+            raise ValueError("departures n'est pas une liste")
+        return PrecondRuleConfig(
+            departures=[str(d) for d in departures],
+            tolerance_min=rule.tolerance_min,
+            max_duration_min=rule.max_duration_min,
+            min_energy_kwh=rule.min_energy_kwh,
+            max_energy_kwh=rule.max_energy_kwh,
+            enabled=rule.enabled,
+        )
+    except Exception:
+        return PrecondRuleConfig()
+
+
+def _reclassify_sessions(db: Session, rule: PrecondRuleConfig, dry_run: bool = False) -> int:
+    """
+    Rejoue la règle de détection sur toutes les sessions non verrouillées.
+
+    Les sessions dont kind_locked est vrai ont été typées à la main : elles ne
+    sont jamais réécrites. Retourne le nombre de sessions dont le type change.
+    """
+    changed = 0
+    for sess in db.exec(select(ChargingSession)).all():
+        if sess.kind_locked:
+            continue
+        new_kind = classify_kind(sess.start_time, sess.end_time, sess.energy_kwh, rule=rule)
+        if new_kind != sess.kind:
+            changed += 1
+            if not dry_run:
+                sess.kind = new_kind
+                db.add(sess)
+    return changed
+
+
+def _apply_session_filters(query, end_status, start_date, end_date, kind=None):
     """Applique les filtres optionnels sur une query ChargingSession."""
     if end_status:
         query = query.where(ChargingSession.end_status == end_status)
+    if kind:
+        query = query.where(ChargingSession.kind == kind)
     if start_date:
         query = query.where(ChargingSession.start_time >= datetime.combine(start_date, datetime.min.time()))
     if end_date:
@@ -304,6 +375,8 @@ class SessionOut(BaseModel):
     end_status: str
     start_user: str
     source: str  # "xlsx" ou "udp"
+    kind: str = KIND_CHARGE          # "charge" ou "precond" (v1.10.0)
+    kind_locked: bool = False        # type forcé manuellement
 
     class Config:
         from_attributes = True
@@ -422,6 +495,69 @@ class AlertConfigIn(BaseModel):
     awtrix_url: str = ""
 
 
+class PrecondRuleOut(BaseModel):
+    """Règle de détection du préconditionnement habitacle (v1.10.0)."""
+    enabled:          bool
+    departures:       List[str]   # ex: ["05:50", "06:20"]
+    tolerance_min:    int
+    max_duration_min: int
+    min_energy_kwh:   float
+    max_energy_kwh:   float
+    updated_at:       datetime
+
+
+class PrecondRuleIn(BaseModel):
+    enabled:          bool      = True
+    departures:       List[str] = []
+    tolerance_min:    int       = 10
+    max_duration_min: int       = 120
+    min_energy_kwh:   float     = 0.1
+    max_energy_kwh:   float     = 3.0
+
+
+class PrecondCluster(BaseModel):
+    """Créneau récurrent détecté dans l'historique."""
+    departure:        str     # heure de fin arrondie sur la grille de 10 min
+    sessions:         int
+    energy_kwh:       float
+    avg_energy_kwh:   float
+    avg_duration_min: float
+    first_seen:       date
+    last_seen:        date
+
+
+class PrecondAnalysis(BaseModel):
+    candidates:           int               # sessions respectant les plafonds, toutes heures
+    clusters:             List[PrecondCluster]
+    suggested_departures: List[str]
+
+
+class ReclassifyResult(BaseModel):
+    examined:       int   # sessions passées à la règle (hors verrouillées)
+    locked_skipped: int   # sessions au type forcé, laissées intactes
+    changed:        int   # sessions dont le type change
+    precond:        int   # total précond après application
+    dry_run:        bool
+
+
+class PrecondPeriodStats(BaseModel):
+    period:              str    # "2026-01" ou "2026-01-24"
+    sessions:            int
+    energy_kwh:          float
+    avg_kwh_per_session: float  # le proxy de la température extérieure
+    cost_eur:            float
+    avg_duration_min:    float
+
+
+class PrecondStatsOut(BaseModel):
+    periods:             List[PrecondPeriodStats]
+    total_sessions:      int
+    total_energy_kwh:    float
+    total_cost_eur:      float
+    avg_kwh_per_session: float
+    share_of_energy_pct: float  # part du préconditionnement dans la conso totale
+
+
 # ── Import ───────────────────────────────────────────────────────────────────
 
 @app.post("/api/import", response_model=ImportResult)
@@ -445,6 +581,8 @@ async def import_xlsx(
 
     # Règles HC/HP configurées par l'utilisateur
     rule_config = get_tariff_rule_config(db)
+    # Règle de détection du préconditionnement habitacle (v1.10.0)
+    precond_rule = get_precond_rule_config(db)
 
     new_rows = 0
     duplicate_rows = 0
@@ -491,6 +629,7 @@ async def import_xlsx(
             hp_kwh=tariff.hp_kwh,
             end_status=p.end_status,
             start_user=p.start_user,
+            kind=classify_kind(p.start_time, p.end_time, p.energy_kwh, rule=precond_rule),
         ))
         new_rows += 1
 
@@ -519,9 +658,10 @@ def list_sessions(
     end_status: Optional[str] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
+    kind: Optional[str] = Query(None, description="charge | precond"),
     db: Session = Depends(get_session),
 ):
-    query = _apply_session_filters(select(ChargingSession), end_status, start_date, end_date)
+    query = _apply_session_filters(select(ChargingSession), end_status, start_date, end_date, kind)
     total = db.exec(select(func.count()).select_from(query.subquery())).one()
     query = query.order_by(ChargingSession.start_time.desc()).offset((page - 1) * page_size).limit(page_size)
     return SessionsPage(total=total, items=db.exec(query).all())
@@ -532,15 +672,16 @@ def export_sessions_csv(
     end_status: Optional[str] = None,
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
+    kind: Optional[str] = Query(None, description="charge | precond"),
     db: Session = Depends(get_session),
 ):
     """Export CSV séparateur point-virgule (compatible Excel FR)."""
-    query = _apply_session_filters(select(ChargingSession), end_status, start_date, end_date)
+    query = _apply_session_filters(select(ChargingSession), end_status, start_date, end_date, kind)
     sessions = db.exec(query.order_by(ChargingSession.start_time.desc())).all()
 
     output = io.StringIO()
     writer = csv.writer(output, delimiter=";")
-    writer.writerow(["Début", "Fin", "Durée (min)", "Énergie (kWh)", "HC (kWh)", "HP (kWh)", "Coût (€)", "Statut"])
+    writer.writerow(["Début", "Fin", "Durée (min)", "Énergie (kWh)", "HC (kWh)", "HP (kWh)", "Coût (€)", "Statut", "Type"])
     for s in sessions:
         writer.writerow([
             s.start_time.strftime("%d/%m/%Y %H:%M"),
@@ -551,6 +692,7 @@ def export_sessions_csv(
             round(s.hp_kwh, 3),
             round(s.cost_eur, 4),
             s.end_status,
+            "Préconditionnement" if s.kind == KIND_PRECOND else "Charge",
         ])
 
     output.seek(0)
@@ -565,6 +707,8 @@ class SessionPatch(BaseModel):
     energy_kwh: Optional[float] = None
     start_time: Optional[datetime] = None
     end_time: Optional[datetime] = None
+    kind: Optional[str] = None        # "charge" | "precond" → verrouille le type
+    kind_locked: Optional[bool] = None  # False = rend la session à la règle auto
 
 
 @app.patch("/api/sessions/{session_id}", response_model=SessionOut)
@@ -589,6 +733,20 @@ def patch_session(session_id: int, body: SessionPatch, db: Session = Depends(get
     s.hc_kwh = tariff.hc_kwh
     s.hp_kwh = tariff.hp_kwh
     s.cost_eur = round(tariff.hc_kwh * price_hc + tariff.hp_kwh * price_hp, 4)
+
+    # Type de session (v1.10.0)
+    #  - kind fourni        → type forcé, verrouillé contre la règle automatique
+    #  - kind_locked=False  → la session repasse sous le contrôle de la règle
+    #  - sinon              → reclassement auto si elle n'est pas verrouillée
+    if body.kind is not None:
+        if body.kind not in KINDS:
+            raise HTTPException(status_code=422, detail=f"kind doit valoir {' ou '.join(KINDS)}")
+        s.kind = body.kind
+        s.kind_locked = True
+    if body.kind_locked is not None:
+        s.kind_locked = body.kind_locked
+    if not s.kind_locked:
+        s.kind = classify_kind(s.start_time, s.end_time, s.energy_kwh, rule=get_precond_rule_config(db))
 
     db.add(s)
     db.commit()
@@ -653,6 +811,233 @@ def hourly_stats(db: Session = Depends(get_session)):
         )
         for h in range(24)
     ]
+
+
+# ── Préconditionnement habitacle (v1.10.0) ───────────────────────────────────
+
+@app.get("/api/stats/precond", response_model=PrecondStatsOut)
+def precond_stats(
+    group_by: str = Query("month", description="month | day"),
+    db: Session = Depends(get_session),
+):
+    """
+    Agrégats des sessions de préconditionnement habitacle.
+
+    avg_kwh_per_session est la métrique intéressante : à nombre de sessions
+    variable, c'est elle qui suit la température extérieure du matin. La LEAF
+    ne préchauffant jamais sa batterie en conditions normales, cette énergie
+    part intégralement dans l'habitacle — le signal est donc propre.
+
+    Attention : les matins où la voiture charge encore à l'heure du
+    préconditionnement, celui-ci se fond dans la session de charge en cours et
+    n'est pas comptabilisé ici. Ces chiffres sont un plancher.
+    """
+    all_sessions = db.exec(select(ChargingSession)).all()
+    precond = [s for s in all_sessions if s.kind == KIND_PRECOND]
+
+    if group_by == "day":
+        key_fn = lambda s: s.start_time.date().isoformat()
+    else:
+        key_fn = lambda s: s.start_time.strftime("%Y-%m")
+
+    buckets = defaultdict(lambda: {"sessions": 0, "energy_kwh": 0.0, "cost_eur": 0.0, "duration_minutes": 0.0})
+    for s in precond:
+        b = buckets[key_fn(s)]
+        b["sessions"]         += 1
+        b["energy_kwh"]       += s.energy_kwh
+        b["cost_eur"]         += s.cost_eur
+        b["duration_minutes"] += s.duration_minutes
+
+    periods = [
+        PrecondPeriodStats(
+            period=k,
+            sessions=b["sessions"],
+            energy_kwh=round(b["energy_kwh"], 3),
+            avg_kwh_per_session=round(b["energy_kwh"] / b["sessions"], 3) if b["sessions"] else 0.0,
+            cost_eur=round(b["cost_eur"], 4),
+            avg_duration_min=round(b["duration_minutes"] / b["sessions"], 1) if b["sessions"] else 0.0,
+        )
+        for k, b in sorted(buckets.items())
+    ]
+
+    total_energy   = sum(s.energy_kwh for s in precond)
+    total_cost     = sum(s.cost_eur for s in precond)
+    grand_total    = sum(s.energy_kwh for s in all_sessions)
+
+    return PrecondStatsOut(
+        periods=periods,
+        total_sessions=len(precond),
+        total_energy_kwh=round(total_energy, 3),
+        total_cost_eur=round(total_cost, 4),
+        avg_kwh_per_session=round(total_energy / len(precond), 3) if precond else 0.0,
+        share_of_energy_pct=round(total_energy / grand_total * 100, 2) if grand_total else 0.0,
+    )
+
+
+@app.get("/api/sessions/precond-analyze", response_model=PrecondAnalysis)
+def analyze_precond_slots(db: Session = Depends(get_session)):
+    """
+    Détecte les créneaux de préconditionnement récurrents dans l'historique.
+
+    Principe : les minuteries de la LEAF se règlent par pas de 10 minutes et le
+    cycle s'arrête à l'heure programmée. On retient donc toutes les sessions
+    respectant les plafonds durée/énergie de la règle (sans présumer de
+    l'heure), on arrondit leur heure de FIN à l'inférieur sur la grille de
+    10 min, et on compte les paquets.
+
+    Permet de régler la règle sur les données réelles plutôt que de mémoire.
+    """
+    rule = get_precond_rule_config(db)
+    sessions = db.exec(select(ChargingSession)).all()
+
+    buckets = defaultdict(lambda: {"sessions": 0, "energy_kwh": 0.0, "duration_minutes": 0.0,
+                                   "first": None, "last": None})
+    candidates = 0
+    for s in sessions:
+        # Durée recalculée depuis les horodatages, comme dans classify() : le
+        # champ duration_minutes vient d'EVSEMaster et peut en différer.
+        duration_min = (s.end_time - s.start_time).total_seconds() / 60
+        if not is_candidate(duration_min, s.energy_kwh, rule=rule):
+            continue
+        candidates += 1
+        slot = floor_to_grid(s.end_time.hour * 60 + s.end_time.minute)
+        b = buckets[slot]
+        b["sessions"]         += 1
+        b["energy_kwh"]       += s.energy_kwh
+        b["duration_minutes"] += duration_min
+        d = s.start_time.date()
+        b["first"] = d if b["first"] is None else min(b["first"], d)
+        b["last"]  = d if b["last"]  is None else max(b["last"],  d)
+
+    # Un créneau isolé n'est pas une habitude : au moins 3 occurrences.
+    clusters = [
+        PrecondCluster(
+            departure=format_hhmm(slot),
+            sessions=b["sessions"],
+            energy_kwh=round(b["energy_kwh"], 3),
+            avg_energy_kwh=round(b["energy_kwh"] / b["sessions"], 3),
+            avg_duration_min=round(b["duration_minutes"] / b["sessions"], 1),
+            first_seen=b["first"],
+            last_seen=b["last"],
+        )
+        for slot, b in buckets.items() if b["sessions"] >= 3
+    ]
+    clusters.sort(key=lambda c: c.sessions, reverse=True)
+
+    # Proposition : les créneaux qui pèsent au moins 10 % des candidats.
+    # Plafonné à 4 — la voiture n'a que deux minuteries, mais l'historique peut
+    # contenir d'anciens réglages (changement d'horaires de travail).
+    floor_count = max(3, int(candidates * 0.10))
+    suggested = [c.departure for c in clusters if c.sessions >= floor_count][:4]
+
+    return PrecondAnalysis(
+        candidates=candidates,
+        clusters=clusters,
+        suggested_departures=sorted(suggested),
+    )
+
+
+@app.post("/api/sessions/reclassify", response_model=ReclassifyResult)
+def reclassify_sessions(
+    dry_run: bool = Query(False, description="Simule sans écrire en base"),
+    db: Session = Depends(get_session),
+):
+    """
+    Rejoue la règle de détection sur tout l'historique.
+
+    À lancer après avoir modifié les créneaux. Les sessions dont le type a été
+    forcé à la main (kind_locked) sont préservées. Avec dry_run, rien n'est
+    écrit : utile pour afficher l'impact avant de valider.
+    """
+    rule = get_precond_rule_config(db)
+    all_sessions = db.exec(select(ChargingSession)).all()
+    locked = sum(1 for s in all_sessions if s.kind_locked)
+
+    # Décompte du résultat attendu : type stocké pour les sessions verrouillées,
+    # type calculé pour les autres. Valable aussi bien en dry_run qu'en réel,
+    # et évalué avant le commit pour ne pas recharger chaque ligne.
+    precond_total = sum(
+        1 for s in all_sessions
+        if (s.kind if s.kind_locked
+            else classify_kind(s.start_time, s.end_time, s.energy_kwh, rule=rule)) == KIND_PRECOND
+    )
+
+    changed = _reclassify_sessions(db, rule, dry_run=dry_run)
+    if not dry_run:
+        db.commit()
+
+    return ReclassifyResult(
+        examined=len(all_sessions) - locked,
+        locked_skipped=locked,
+        changed=changed,
+        precond=precond_total,
+        dry_run=dry_run,
+    )
+
+
+@app.get("/api/config/precond-rule", response_model=PrecondRuleOut)
+def get_precond_rule(db: Session = Depends(get_session)):
+    """Règle de détection du préconditionnement (singleton id=1)."""
+    rule = db.get(PrecondRule, 1)
+    if rule is None:
+        rule = PrecondRule(id=1)
+        db.add(rule)
+        db.commit()
+        db.refresh(rule)
+    cfg = get_precond_rule_config(db)
+    return PrecondRuleOut(
+        enabled=cfg.enabled,
+        departures=cfg.departures,
+        tolerance_min=cfg.tolerance_min,
+        max_duration_min=cfg.max_duration_min,
+        min_energy_kwh=cfg.min_energy_kwh,
+        max_energy_kwh=cfg.max_energy_kwh,
+        updated_at=rule.updated_at,
+    )
+
+
+@app.put("/api/config/precond-rule", response_model=PrecondRuleOut)
+def update_precond_rule(body: PrecondRuleIn, db: Session = Depends(get_session)):
+    """
+    Met à jour la règle de détection.
+
+    Les heures de départ sont celles programmées dans les minuteries de
+    climatisation de la voiture, au format "HH:MM". N'applique PAS la règle à
+    l'historique : appeler POST /api/sessions/reclassify pour cela.
+    """
+    for dep in body.departures:
+        if parse_hhmm(dep) is None:
+            raise HTTPException(status_code=422, detail=f"Heure de départ invalide : {dep!r} (format attendu HH:MM)")
+    if body.tolerance_min < 0:
+        raise HTTPException(status_code=422, detail="La tolérance ne peut pas être négative")
+    if body.min_energy_kwh > body.max_energy_kwh:
+        raise HTTPException(status_code=422, detail="L'énergie minimale dépasse l'énergie maximale")
+
+    rule = db.get(PrecondRule, 1)
+    if rule is None:
+        rule = PrecondRule(id=1)
+
+    rule.enabled          = body.enabled
+    rule.departures       = json.dumps(body.departures)
+    rule.tolerance_min    = body.tolerance_min
+    rule.max_duration_min = body.max_duration_min
+    rule.min_energy_kwh   = body.min_energy_kwh
+    rule.max_energy_kwh   = body.max_energy_kwh
+    rule.updated_at       = datetime.now()
+    db.add(rule)
+    db.commit()
+    db.refresh(rule)
+
+    cfg = get_precond_rule_config(db)
+    return PrecondRuleOut(
+        enabled=cfg.enabled,
+        departures=cfg.departures,
+        tolerance_min=cfg.tolerance_min,
+        max_duration_min=cfg.max_duration_min,
+        min_energy_kwh=cfg.min_energy_kwh,
+        max_energy_kwh=cfg.max_energy_kwh,
+        updated_at=rule.updated_at,
+    )
 
 
 # ── Config tarifaire (legacy) ─────────────────────────────────────────────────
