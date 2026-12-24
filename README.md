@@ -640,6 +640,7 @@ git pull && docker compose up -d --build
 - [x] **Reclassement de l'historique** avec simulation préalable (`dry_run`) : nombre de changements annoncé avant écriture
 - [x] **Bloc Dashboard dédié** — KPI (sessions, énergie, coût, part de la conso) et deux graphiques mensuels : énergie moyenne par session (proxy du froid du matin) et énergie totale
 - [x] Chip ❄ et filtre par type dans la page Sessions, colonne Type dans l'export CSV
+- [x] **Menu d'export CSV** — sessions affichées, charges seules, préconditionnement seul, ou tout l'historique sans filtre
 
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE

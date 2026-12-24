@@ -9,8 +9,10 @@
  * Pagination : côté serveur (le backend ne retourne que la page demandée).
  * Les filtres réinitialisent la page à 0 pour éviter les pages vides.
  *
- * Export CSV : le bouton génère un lien direct vers /api/sessions/export
- * avec les mêmes filtres actifs — le navigateur déclenche le téléchargement.
+ * Export CSV : menu déroulant (v1.10.0). Chaque entrée est un lien direct vers
+ * /api/sessions/export — le navigateur déclenche le téléchargement. Les choix
+ * par type conservent les filtres de date et de statut actifs et ne remplacent
+ * que le type ; « Tout l'historique » ignore tous les filtres.
  */
 import React, { useState, useEffect, useCallback } from 'react'
 import {
@@ -18,11 +20,16 @@ import {
   TableHead, TableRow, TablePagination, Chip, TextField, MenuItem,
   Grid, CircularProgress, Alert, Button, Dialog, DialogTitle,
   DialogContent, DialogActions, IconButton, Tooltip,
+  Menu, Divider, ListItemIcon, ListItemText,
 } from '@mui/material'
 import DownloadIcon from '@mui/icons-material/Download'
 import WifiIcon from '@mui/icons-material/Wifi'
 import AcUnitIcon from '@mui/icons-material/AcUnit'
 import LockIcon from '@mui/icons-material/Lock'
+import BoltIcon from '@mui/icons-material/Bolt'
+import FilterAltIcon from '@mui/icons-material/FilterAlt'
+import InventoryIcon from '@mui/icons-material/Inventory'
+import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown'
 import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import { fetchSessions, buildExportUrl, patchSession, deleteSession } from '../api/client'
@@ -77,6 +84,16 @@ export default function Sessions() {
   // Delete confirm
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
+
+  // Menu d'export CSV
+  const [exportAnchor, setExportAnchor] = useState(null)
+
+  // Filtres actuellement affichés, réutilisés par les entrées du menu d'export.
+  const activeFilters = {
+    end_status: endStatus !== 'Tous' ? endStatus : undefined,
+    start_date: startDate || undefined,
+    end_date:   endDate   || undefined,
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -150,11 +167,69 @@ export default function Sessions() {
           variant="outlined"
           size="small"
           startIcon={<DownloadIcon />}
-          href={buildExportUrl({ end_status: endStatus !== 'Tous' ? endStatus : undefined, kind: kind !== 'Tous' ? kind : undefined, start_date: startDate || undefined, end_date: endDate || undefined })}
-          download="sessions.csv"
+          endIcon={<ArrowDropDownIcon />}
+          onClick={(e) => setExportAnchor(e.currentTarget)}
         >
           Export CSV
         </Button>
+        <Menu
+          anchorEl={exportAnchor}
+          open={!!exportAnchor}
+          onClose={() => setExportAnchor(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        >
+          <MenuItem
+            component="a" download="sessions.csv"
+            href={buildExportUrl({ ...activeFilters, kind: kind !== 'Tous' ? kind : undefined })}
+            onClick={() => setExportAnchor(null)}
+          >
+            <ListItemIcon><FilterAltIcon fontSize="small" /></ListItemIcon>
+            <ListItemText
+              primary="Sessions affichées"
+              secondary="Tous les filtres actifs"
+              secondaryTypographyProps={{ variant: 'caption' }}
+            />
+          </MenuItem>
+          <Divider />
+          <MenuItem
+            component="a" download="sessions-charges.csv"
+            href={buildExportUrl({ ...activeFilters, kind: 'charge' })}
+            onClick={() => setExportAnchor(null)}
+          >
+            <ListItemIcon><BoltIcon fontSize="small" sx={{ color: '#ffd60a' }} /></ListItemIcon>
+            <ListItemText
+              primary="Charges uniquement"
+              secondary="Hors préconditionnement"
+              secondaryTypographyProps={{ variant: 'caption' }}
+            />
+          </MenuItem>
+          <MenuItem
+            component="a" download="sessions-preconditionnement.csv"
+            href={buildExportUrl({ ...activeFilters, kind: 'precond' })}
+            onClick={() => setExportAnchor(null)}
+          >
+            <ListItemIcon><AcUnitIcon fontSize="small" sx={{ color: '#a855f7' }} /></ListItemIcon>
+            <ListItemText
+              primary="Préconditionnement uniquement"
+              secondary="Chauffage / dégivrage habitacle"
+              secondaryTypographyProps={{ variant: 'caption' }}
+            />
+          </MenuItem>
+          <Divider />
+          <MenuItem
+            component="a" download="sessions-completes.csv"
+            href={buildExportUrl({})}
+            onClick={() => setExportAnchor(null)}
+          >
+            <ListItemIcon><InventoryIcon fontSize="small" /></ListItemIcon>
+            <ListItemText
+              primary="Tout l'historique"
+              secondary="Sans aucun filtre"
+              secondaryTypographyProps={{ variant: 'caption' }}
+            />
+          </MenuItem>
+        </Menu>
       </Box>
 
       {/* Filtres */}
