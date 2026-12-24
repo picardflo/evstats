@@ -498,7 +498,7 @@ class AlertConfigIn(BaseModel):
 class PrecondRuleOut(BaseModel):
     """Règle de détection du préconditionnement habitacle (v1.10.0)."""
     enabled:          bool
-    departures:       List[str]   # ex: ["05:50", "06:20"]
+    departures:       List[str]   # ex: ["05:50"] — jusqu'à deux, comme la voiture
     tolerance_min:    int
     max_duration_min: int
     min_energy_kwh:   float

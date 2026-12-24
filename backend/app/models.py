@@ -244,7 +244,7 @@ class PrecondRule(SQLModel, table=True):
     c'est elle qui sert d'ancrage — l'avance de déclenchement n'est pas
     documentée par le constructeur et varie avec la température extérieure.
 
-    departures : JSON array d'heures "HH:MM", ex: ["05:50", "06:20"].
+    departures : JSON array d'heures "HH:MM", ex: ["05:50"] ou ["05:50", "06:20"].
                  Liste vide → plus aucune session classée en précond.
     tolerance_min : écart toléré entre la fin de session et l'heure déclarée.
                     Couvre la grille de réglage de 10 min de la voiture et le
@@ -255,7 +255,7 @@ class PrecondRule(SQLModel, table=True):
     """
     id:               int      = Field(default=1, primary_key=True)
     enabled:          bool     = Field(default=True)
-    departures:       str      = Field(default='["05:50", "06:20"]')
+    departures:       str      = Field(default='["05:50"]')
     tolerance_min:    int      = Field(default=10)
     max_duration_min: int      = Field(default=120)
     min_energy_kwh:   float    = Field(default=0.1)

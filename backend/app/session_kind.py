@@ -39,10 +39,11 @@ KIND_PRECOND = "precond"
 KINDS        = (KIND_CHARGE, KIND_PRECOND)
 
 # ── Défauts ──────────────────────────────────────────────────────────────────
-# Deux créneaux comme les deux minuteries de la voiture. 05:50 est déduit des
-# fins observées (05:52 → 05:54, lag de détection positif) ; à confirmer via
-# l'analyse d'historique (/api/sessions/precond-analyze).
-DEFAULT_DEPARTURES       = ["05:50", "06:20"]
+# Un seul créneau par défaut : 05:50, mesuré sur un historique réel via
+# /api/sessions/precond-analyze (16 sessions, 0.97 kWh et 31 min de moyenne).
+# La voiture accepte deux minuteries — ajouter le second créneau quand il
+# existe, plutôt que de livrer une valeur supposée qui n'attrape rien.
+DEFAULT_DEPARTURES       = ["05:50"]
 DEFAULT_TOLERANCE_MIN    = 10    # couvre la grille de 10 min + le lag de détection
 DEFAULT_MAX_DURATION_MIN = 120   # la clim à distance NissanConnect peut tourner 2 h
 DEFAULT_MIN_ENERGY_KWH   = 0.1   # seuil minimal déjà appliqué par le poller

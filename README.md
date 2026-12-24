@@ -642,6 +642,10 @@ git pull && docker compose up -d --build
 - [x] Chip ❄ et filtre par type dans la page Sessions, colonne Type dans l'export CSV
 - [x] **Menu d'export CSV** — sessions affichées, charges seules, préconditionnement seul, ou tout l'historique sans filtre
 
+### v1.10.1
+- [x] Créneau de préconditionnement par défaut ramené à `05:50` seul — mesuré sur un historique réel (16 sessions, 0.97 kWh et 31 min de moyenne). Le second créneau livré jusque-là était une supposition et n'attrapait aucune session
+  - sans effet sur une installation existante : seule une base neuve part de ce défaut
+
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)
