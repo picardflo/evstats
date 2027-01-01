@@ -188,6 +188,73 @@ défaut, vérification contre l'export borne via `--xlsx`, `--apply` pour écrir
 et l'écriture passe par `PATCH /api/sessions/{id}` pour que l'app recalcule
 elle-même HC/HP, coût et type.
 
+## Répartition HC/HP estimée sur l'historique XLSX (v1.10.4)
+
+**La borne horodate le branchement et le débranchement, pas la charge.** Sa
+colonne « Durée de charge (min) » vaut *exactement* (fin − début) sur **494/494**
+enregistrements, et la puissance moyenne implicite médiane est de **3,0 kW**
+contre ~6,6 kW réels sur la LEAF 40.
+
+La voiture a une minuterie de charge calée à **23:41**, juste après le début des
+heures creuses (23:30). Résultat : **48 % des sessions attendent plus de 30 min**
+entre le branchement et le courant, jusqu'à 7 h 40.
+
+```
+branché ~16h00  ->  courant 23:41  (+461 min)  fin ~02:30   15.50 kWh
+branché ~17h00  ->  courant 23:43  (+399 min)  fin ~03:55   13.99 kWh
+```
+
+`tariff.compute_tariff()` étale l'énergie à la minute sur `[start_time, end_time]`.
+Pour les **412 sessions importées du XLSX**, cette fenêtre part du branchement :
+l'énergie est donc attribuée à des heures de soirée en HP où la voiture ne tirait
+rien. Les sessions **UDP sont justes** — leur début est l'apparition du courant.
+
+### Taille du biais — mesurée deux fois, indépendamment
+
+| Méthode | Résultat |
+|---|---|
+| 128 sessions UDP appariées à l'export, recalcul fenêtre-branchement vs fenêtre-réelle | **+4,7 %**, 258,6 kWh basculés HC→HP |
+| Part de HP par source, même voiture et mêmes habitudes | xlsx **20,2 %** vs udp **5,9 %** → 706 kWh, 41,0 € |
+
+Les deux convergent sur **≈ +41 € surestimés** sur les 909,40 € de l'ère XLSX.
+
+### Pourquoi on ne corrige pas
+
+La vraie fenêtre de charge historique est **perdue** : la borne ne donne que
+branchement et débranchement. Toute correction serait une reconstruction, pas
+une mesure — et elle supposerait que la minuterie a tourné à l'identique pendant
+17 mois. Vérifié : 70–78 % des branchements du soir sont compatibles avec 23:41
+en 2024, 2025 et 2026 (puissance implicite 3,37 / 3,25 / 2,82 kW, même régime) —
+mais **pas 22–30 %**. Réécrire les 412 sessions là-dessus remplacerait un biais
+connu et borné par un chiffre faussement précis.
+
+Le biais est **unidirectionnel** : le coût de l'ère XLSX est un **majorant**, le
+% HC un **minorant**. L'énergie, elle, est exacte partout — vérifiée au centième
+contre l'écran « Statistiques › Mois » de l'app EVSEMaster, qui est un agrégat
+calculé par la borne, indépendant de l'export ligne à ligne :
+
+```
+2025-12  borne 399.38  evstats 399.38   (4 mois 100 % XLSX : écart 0.00)
+2026-01  borne 372.67  evstats 372.67
+2026-02  borne 294.73  evstats 294.73
+2026-03  borne 287.25  evstats 287.25
+```
+
+### Ce qui est câblé
+
+- `main.has_estimated_split(s)` — prédicat unique (`s.source == "xlsx"`), documenté.
+  Tout nouvel affichage de coût doit passer par lui, pas par un test de `source`
+  recopié à la main.
+- `_build_stats()` agrège `estimated_kwh` / `estimated_sessions`, exposés sur
+  `DailyStats` et `MonthlyStats`.
+- Dashboard : bandeau orange si la période affichée en contient, astérisque sur
+  les colonnes `% HC` et `Coût` du récapitulatif annuel.
+- Sessions : chip « HC/HP estimée » sur les lignes XLSX.
+- Export CSV : colonne « Répartition HC/HP » (`mesurée` / `estimée (majorant)`).
+
+> **Comparer les périodes en kWh, pas en €.** L'ère UDP paraît moins chère que
+> l'ère XLSX pour une raison qui n'existe pas. L'énergie est exacte des deux côtés.
+
 ## Préconditionnement habitacle (v1.10.0)
 
 Les sessions courtes du matin sont les cycles de chauffage/dégivrage programmés

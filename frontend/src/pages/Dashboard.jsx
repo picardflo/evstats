@@ -31,6 +31,7 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import BoltIcon from '@mui/icons-material/Bolt'
 import EvStationIcon from '@mui/icons-material/EvStation'
+import TimerOffIcon from '@mui/icons-material/TimerOff'
 import AcUnitIcon from '@mui/icons-material/AcUnit'
 import { fetchDailyStats, fetchMonthlyStats, fetchHourlyStats, checkAlerts, buildPdfReportUrl, fetchAllChargersLive, fetchActiveCharges, fetchPrecondStats } from '../api/client'
 
@@ -208,9 +209,16 @@ export default function Dashboard() {
       hp: acc.hp + d.hp_kwh,
       sessions: acc.sessions + d.sessions,
       savings: acc.savings + (d.savings_eur || 0),
+      estimated: acc.estimated + (d.estimated_kwh || 0),
     }),
-    { energy: 0, cost: 0, duration: 0, hc: 0, hp: 0, sessions: 0, savings: 0 }
+    { energy: 0, cost: 0, duration: 0, hc: 0, hp: 0, sessions: 0, savings: 0, estimated: 0 }
   )
+
+  // Part de l'énergie dont la répartition HC/HP est estimée plutôt que mesurée
+  // (sessions importées du XLSX — la borne horodate le branchement, pas la charge).
+  // Le coût affiché est alors un majorant. Voir has_estimated_split() côté API.
+  const estimatedPct = totals.energy > 0 ? (totals.estimated / totals.energy) * 100 : 0
+  const hasEstimated = totals.estimated > 0.01
 
   // Tendances : comparer les 2 derniers mois
   const lastTwo = allMonthly.slice(-2)
@@ -233,13 +241,14 @@ export default function Dashboard() {
     const map = {}
     allMonthly.forEach((row) => {
       const y = row.month.split('-')[0]
-      if (!map[y]) map[y] = { year: y, sessions: 0, energy_kwh: 0, hc_kwh: 0, hp_kwh: 0, cost_eur: 0, savings_eur: 0 }
+      if (!map[y]) map[y] = { year: y, sessions: 0, energy_kwh: 0, hc_kwh: 0, hp_kwh: 0, cost_eur: 0, savings_eur: 0, estimated_kwh: 0 }
       map[y].sessions    += row.sessions
       map[y].energy_kwh  += row.energy_kwh
       map[y].hc_kwh      += row.hc_kwh
       map[y].hp_kwh      += row.hp_kwh
       map[y].cost_eur    += row.cost_eur
       map[y].savings_eur += (row.savings_eur || 0)
+      map[y].estimated_kwh += (row.estimated_kwh || 0)
     })
     return Object.values(map).sort((a, b) => b.year - a.year)
   }, [allMonthly])
@@ -365,6 +374,34 @@ export default function Dashboard() {
               />
             </Grid>
           </Grid>
+
+          {/* Avertissement : répartition HC/HP estimée sur une partie de la période.
+              La borne horodate le branchement et le débranchement, pas la charge ;
+              l'énergie est exacte, seule la ventilation HC/HP (et donc le coût) est
+              un majorant. Affiché seulement si la période affichée est concernée. */}
+          {hasEstimated && (
+            <Paper sx={{
+              p: 2, mb: 3, borderRadius: 3,
+              border: '1px solid rgba(245,158,11,0.45)',
+              background: 'linear-gradient(90deg, rgba(245,158,11,0.07) 0%, rgba(245,158,11,0.02) 100%)',
+              display: 'flex', alignItems: 'flex-start', gap: 1.5,
+            }}>
+              <TimerOffIcon sx={{ color: '#f59e0b', fontSize: 22, mt: '2px' }} />
+              <Box>
+                <Typography variant="body2" fontWeight={700} color="#f59e0b">
+                  Répartition HC/HP estimée sur {estimatedPct.toFixed(0)} % de l'énergie affichée
+                </Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                  Les sessions importées de la borne ({totals.estimated.toFixed(0)} kWh) sont
+                  horodatées du branchement au débranchement, pas sur la charge réelle :
+                  l'énergie est étalée sur des heures de soirée où la voiture attendait la
+                  minuterie de 23h41. L'énergie et les kWh sont exacts — le coût et la part HP
+                  sont des <strong>majorants</strong> (biais mesuré : +4,7 %). Les sessions UDP,
+                  postérieures à avril 2026, sont mesurées. Comparer les périodes en kWh.
+                </Typography>
+              </Box>
+            </Paper>
+          )}
 
           {/* Répartition HC/HP + graphique énergie */}
           <Grid container spacing={3} sx={{ mb: 3 }}>
@@ -605,13 +642,21 @@ export default function Dashboard() {
                   <TableBody>
                     {yearlyStats.map((y) => {
                       const pct = y.energy_kwh > 0 ? (y.hc_kwh / y.energy_kwh * 100).toFixed(1) : '0.0'
+                      // Part de l'année dont la ventilation HC/HP est estimée : au-delà
+                      // de quelques %, le % HC et le coût de cette ligne sont des majorants.
+                      const estPct = y.energy_kwh > 0 ? (y.estimated_kwh / y.energy_kwh * 100) : 0
+                      const est = estPct > 1
                       return (
                         <TableRow key={y.year} hover>
                           <TableCell sx={{ fontWeight: 700 }}>{y.year}</TableCell>
                           <TableCell align="right">{y.sessions}</TableCell>
                           <TableCell align="right">{y.energy_kwh.toFixed(2)}</TableCell>
-                          <TableCell align="right" sx={{ color: COLORS.hc }}>{pct}%</TableCell>
-                          <TableCell align="right" sx={{ color: COLORS.cost, fontWeight: 600 }}>{y.cost_eur.toFixed(2)}</TableCell>
+                          <TableCell align="right" sx={{ color: COLORS.hc }}>
+                            {pct}%{est && <span style={{ color: '#f59e0b' }}> *</span>}
+                          </TableCell>
+                          <TableCell align="right" sx={{ color: COLORS.cost, fontWeight: 600 }}>
+                            {y.cost_eur.toFixed(2)}{est && <span style={{ color: '#f59e0b' }}> *</span>}
+                          </TableCell>
                           <TableCell align="right" sx={{ color: COLORS.savings }}>{y.savings_eur.toFixed(2)}</TableCell>
                         </TableRow>
                       )
@@ -619,6 +664,15 @@ export default function Dashboard() {
                   </TableBody>
                 </Table>
               </TableContainer>
+              {yearlyStats.some((y) => y.energy_kwh > 0 && y.estimated_kwh / y.energy_kwh > 0.01) && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+                  <span style={{ color: '#f59e0b', fontWeight: 700 }}>*</span>{' '}
+                  Ventilation HC/HP estimée sur tout ou partie de l'année (sessions importées
+                  de la borne) : le % HC est un minorant et le coût un majorant. La colonne
+                  <strong> Énergie</strong> est exacte partout — c'est elle qu'il faut comparer
+                  d'une année sur l'autre, pas le coût.
+                </Typography>
+              )}
             </Paper>
           )}
 

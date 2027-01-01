@@ -748,6 +748,16 @@ git pull && docker compose up -d --build
   - après correction : **412/412 sessions alignées à la seconde** sur l'export de la borne, 0 chevauchement sur 599 sessions ; coût de la période XLSX 889.52 € → 909.40 €
   - le chemin d'import (`parser._parse_dt`) ne convertit aucun fuseau : les imports futurs étaient déjà corrects, seul le one-shot était en cause. Il est désormais neutralisé et refuse de s'exécuter
 
+### v1.10.4
+- [x] **Répartition HC/HP signalée comme estimée sur l'historique importé** — la borne horodate le branchement et le débranchement, pas la charge
+  - sa colonne « Durée de charge » vaut exactement (fin − début) sur **494/494** enregistrements, et la puissance moyenne implicite médiane est de 3,0 kW contre ~6,6 kW réels
+  - la voiture a une minuterie calée à **23:41**, juste après le début des heures creuses : 48 % des sessions attendent plus de 30 min entre le branchement et le courant, jusqu'à 7 h 40
+  - conséquence : pour les 412 sessions importées du XLSX, l'énergie est étalée sur des heures de soirée en HP où la voiture ne tirait rien. Les sessions UDP sont justes
+  - biais mesuré deux fois indépendamment (recalcul sur 128 sessions appariées : +4,7 % ; part de HP par source : xlsx 20,2 % vs udp 5,9 %) → **≈ +41 €** surestimés sur 909,40 €
+  - **aucune donnée n'est réécrite** : la vraie fenêtre de charge historique est perdue, une correction serait une reconstruction et non une mesure. Le biais est unidirectionnel et borné — le coût est un majorant, le % HC un minorant
+  - bandeau Dashboard, astérisque sur le récapitulatif annuel, chip sur les lignes concernées, colonne « Répartition HC/HP » à l'export CSV
+- [x] **Énergie vérifiée contre la borne elle-même** — les 4 mois entièrement XLSX tombent au centième face à l'écran « Statistiques › Mois » de l'app EVSEMaster, agrégat indépendant de l'export ligne à ligne
+
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)

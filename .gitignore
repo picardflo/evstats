@@ -29,3 +29,6 @@ docker-compose.override.yml
 
 # Fichiers de comparaison ponctuels
 A comparer/
+
+# Captures d'écran EVSEMaster (données perso : serial, historique, notifications)
+Screenshots/

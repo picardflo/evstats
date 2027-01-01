@@ -323,6 +323,29 @@ def _apply_session_filters(query, end_status, start_date, end_date, kind=None):
     return query
 
 
+def has_estimated_split(s) -> bool:
+    """
+    La répartition HC/HP de cette session est-elle estimée plutôt que mesurée ?
+
+    Vrai pour les sessions importées du XLSX. La borne horodate le BRANCHEMENT
+    et le DÉBRANCHEMENT, pas la charge : sa colonne « Durée de charge » vaut
+    exactement (fin - début) sur 494/494 enregistrements, et la puissance
+    moyenne implicite médiane est de 3,0 kW contre ~6,6 kW réels sur la LEAF.
+
+    La voiture a une minuterie calée à 23:41, juste après le début des heures
+    creuses (23:30) : 48 % des sessions attendent plus de 30 min entre le
+    branchement et le courant, jusqu'à 7 h 40. `compute_tariff()` étale donc
+    l'énergie sur des heures de soirée en HP où la voiture ne tirait rien.
+
+    Le biais est unidirectionnel : le coût d'une session XLSX est un MAJORANT.
+    Mesuré à +4,7 % sur 128 sessions UDP appariées à l'export de la borne.
+
+    Les sessions UDP sont justes : leur début est l'apparition du courant.
+    Voir CLAUDE.md, « Répartition HC/HP estimée sur l'historique XLSX ».
+    """
+    return s.source == "xlsx"
+
+
 def _build_stats(sessions: list, key_fn, price_hp: float) -> dict:
     """
     Agrège les sessions par clé (jour ou mois).
@@ -330,7 +353,7 @@ def _build_stats(sessions: list, key_fn, price_hp: float) -> dict:
     """
     buckets = defaultdict(lambda: dict(
         energy_kwh=0.0, duration_minutes=0.0, cost_eur=0.0,
-        hc_kwh=0.0, hp_kwh=0.0, sessions=0
+        hc_kwh=0.0, hp_kwh=0.0, sessions=0, estimated_kwh=0.0, estimated_sessions=0
     ))
 
     for s in sessions:
@@ -341,6 +364,9 @@ def _build_stats(sessions: list, key_fn, price_hp: float) -> dict:
         b["hc_kwh"]           += s.hc_kwh
         b["hp_kwh"]           += s.hp_kwh
         b["sessions"]         += 1
+        if has_estimated_split(s):
+            b["estimated_kwh"]      += s.energy_kwh
+            b["estimated_sessions"] += 1
 
     result = {}
     for k, b in buckets.items():
@@ -391,6 +417,9 @@ class DailyStats(BaseModel):
     hp_kwh: float
     sessions: int
     savings_eur: float
+    # Part dont la répartition HC/HP est estimée (cf. has_estimated_split).
+    estimated_kwh: float = 0.0
+    estimated_sessions: int = 0
 
 
 class MonthlyStats(BaseModel):
@@ -402,6 +431,9 @@ class MonthlyStats(BaseModel):
     hp_kwh: float
     sessions: int
     savings_eur: float
+    # Part dont la répartition HC/HP est estimée (cf. has_estimated_split).
+    estimated_kwh: float = 0.0
+    estimated_sessions: int = 0
 
 
 class HourlyStats(BaseModel):
@@ -681,7 +713,8 @@ def export_sessions_csv(
 
     output = io.StringIO()
     writer = csv.writer(output, delimiter=";")
-    writer.writerow(["Début", "Fin", "Durée (min)", "Énergie (kWh)", "HC (kWh)", "HP (kWh)", "Coût (€)", "Statut", "Type"])
+    writer.writerow(["Début", "Fin", "Durée (min)", "Énergie (kWh)", "HC (kWh)", "HP (kWh)",
+                     "Coût (€)", "Statut", "Type", "Répartition HC/HP"])
     for s in sessions:
         writer.writerow([
             s.start_time.strftime("%d/%m/%Y %H:%M"),
@@ -693,6 +726,7 @@ def export_sessions_csv(
             round(s.cost_eur, 4),
             s.end_status,
             "Préconditionnement" if s.kind == KIND_PRECOND else "Charge",
+            "estimée (majorant)" if has_estimated_split(s) else "mesurée",
         ])
 
     output.seek(0)

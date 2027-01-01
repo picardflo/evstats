@@ -25,6 +25,7 @@ import {
 import DownloadIcon from '@mui/icons-material/Download'
 import WifiIcon from '@mui/icons-material/Wifi'
 import AcUnitIcon from '@mui/icons-material/AcUnit'
+import TimerOffIcon from '@mui/icons-material/TimerOff'
 import LockIcon from '@mui/icons-material/Lock'
 import BoltIcon from '@mui/icons-material/Bolt'
 import FilterAltIcon from '@mui/icons-material/FilterAlt'
@@ -342,6 +343,25 @@ export default function Sessions() {
                               fontWeight: 600, fontSize: '0.65rem',
                             }}
                           />
+                        )}
+                        {s.source === 'xlsx' && (
+                          <Tooltip title={
+                            "Répartition HC/HP estimée, pas mesurée. La borne horodate le "
+                            + "branchement et le débranchement, pas la charge : l'énergie est "
+                            + "étalée sur toute la fenêtre, y compris les heures de soirée où "
+                            + "la voiture attendait la minuterie de 23h41. L'énergie, elle, est "
+                            + "exacte. Le coût affiché est un majorant (biais mesuré : +4,7 %)."
+                          }>
+                            <Chip
+                              icon={<TimerOffIcon sx={{ fontSize: '12px !important' }} />}
+                              label="HC/HP estimée" size="small"
+                              sx={{
+                                bgcolor: 'rgba(245,158,11,0.12)', color: '#f59e0b',
+                                border: '1px solid rgba(245,158,11,0.40)',
+                                fontWeight: 600, fontSize: '0.65rem',
+                              }}
+                            />
+                          </Tooltip>
                         )}
                         {s.kind === 'precond' && (
                           <Tooltip title={s.kind_locked
