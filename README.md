@@ -35,29 +35,30 @@ Two data acquisition modes are supported:
 - Monthly PDF reports
 - Vehicle page: specs, photo, cost per 100 km
 - Hourly frequency chart
-- CSV export (all sessions, charges only, or preconditioning only), SQLite backup script
+- **Honest HC/HP split**: the charger timestamps plug-in and unplug, not charging, so the split of imported sessions is flagged as estimated (an upper bound on cost) rather than silently trusted
+- CSV export (all sessions, charges only, or preconditioning only), SQLite backup script covering the database and uploaded photos
 
 ### Screenshots
 
-**Dashboard — KPIs, graphiques HC/HP, coût réel vs économies, bannière charge en cours**
+**Dashboard — KPIs, graphiques HC/HP, coût réel vs économies, bannière charge en cours, récapitulatif annuel**
 ![Dashboard](https://github.com/user-attachments/assets/68d714c4-86bb-40b8-a61f-b95b9a126f24)
 
 **Import XLSX — drag & drop, historique des imports avec déduplication cross-source**
 ![Import](https://github.com/user-attachments/assets/37ae41f7-5ebf-4f42-9b0e-02ea29645588)
 
-**Sessions de charge — tableau paginé, filtres, badge UDP**
+**Sessions de charge — tableau paginé, filtres par type, badges UDP / préconditionnement / répartition estimée, menu d'export CSV**
 ![Sessions](https://github.com/user-attachments/assets/152f96e1-4427-48d2-85d5-a14384570fe1)
 
 **Véhicule — specs, photo, données WLTP constructeur, KPIs au kilomètre**
 ![Véhicule](https://github.com/user-attachments/assets/0961d5f1-fa46-4ff0-bc8b-ce9f449fd05d)
 
-**Chargeurs — configuration borne UDP, test de connexion**
+**Chargeurs — configuration borne UDP, test de connexion** *(numéro de série et IP masqués)*
 ![Chargeurs](https://github.com/user-attachments/assets/e08cffd6-3e6a-477f-b561-2c18a6638a8f)
 
 **Alertes — seuils kWh et € avec webhook**
 ![Alertes](https://github.com/user-attachments/assets/e1f3a89a-d1ec-4db1-92aa-3ccb09b4ecb1)
 
-**Paramètres — historique des tarifs EDF**
+**Paramètres — tarifs EDF, règles HC/HP, qualité de la répartition, préconditionnement habitacle**
 ![Paramètres](https://github.com/user-attachments/assets/fd958b69-de27-44ef-aa39-3ee1e1091639)
 
 ---
@@ -186,12 +187,12 @@ météo.
 ### Dashboard
 
 - **KPIs** : sessions, énergie, HC, HP, coût total, coût moyen/session, coût effectif c€/kWh, économies réalisées vs 100% HP
-- **Tendances** mois N vs mois N-1 (↑↓ avec %)
+- **Tendances** à période égale : les N premiers jours du mois courant face aux N premiers jours du mois précédent, masquées en-dessous de 7 jours écoulés (comparer un mois partiel à un mois complet affichait −96 % chaque 1er du mois)
 - **Graphiques** : consommation HC/HP empilée, coût réel + économies, durée de charge, fréquence horaire
 - **Camembert** répartition HC/HP
 - **Vues** : 30 jours, journalière, mensuelle
 - **Classement des mois** avec % HC, coût moyen/session, économies
-- **Récapitulatif annuel**
+- **Récapitulatif annuel**, astérisque sur `% HC` et `Coût` pour les années dont la répartition HC/HP est estimée
 - **Bloc préconditionnement habitacle** : KPI + énergie moyenne par session et énergie totale, par mois (deux graphiques distincts — les deux grandeurs n'ont pas le même ordre de grandeur, un axe commun écraserait la moyenne)
 
 ### Sessions
@@ -199,6 +200,7 @@ météo.
 - Tableau paginé avec filtres (statut de fin, **type de session**, plage de dates)
 - Chip visuel sur les sessions enregistrées automatiquement via UDP
 - Chip ❄ sur les sessions de préconditionnement, cadenas si le type a été forcé à la main
+- Chip « HC/HP estimée » sur les sessions importées, dont la ventilation horaire n'est pas mesurée
 - Édition d'une session : dates, énergie, et **type** (Automatique / Charge / Préconditionnement)
 - **Menu d'export CSV** : sessions affichées · charges uniquement · préconditionnement uniquement · tout l'historique sans filtre
 
@@ -207,6 +209,7 @@ météo.
 - Édition des tarifs HC et HP (en c€/kWh)
 - Règles HC/HP configurables : jours entièrement HC, plages horaires (plusieurs fenêtres possibles)
 - Recalcul HC/HP + coûts sur l'historique complet en un clic
+- **Qualité de la répartition HC/HP** : volume et part de l'historique dont la ventilation horaire est estimée, date de bascule vers la mesure directe, et ce que cela change sur le coût. La section se masque d'elle-même si l'historique n'en contient plus
 - **Préconditionnement habitacle** : créneaux de départ, tolérance, plafonds durée/énergie, analyse d'historique et reclassement
 - Alertes consommation mensuelle (seuil kWh / €, webhook ntfy/Slack/Discord)
 
@@ -372,8 +375,8 @@ L'historique v1.0.0 → v1.9.0 est tagué rétroactivement.
 | id | INTEGER PK | Identifiant interne |
 | record_id | TEXT UNIQUE | Clé de déduplication (EVSEMaster ou `UDP-{id}-{timestamp}`) |
 | charger_id | TEXT | Nom de la borne |
-| start_time | DATETIME | Début de session (heure locale Europe/Paris) |
-| end_time | DATETIME | Fin de session (heure locale Europe/Paris) |
+| start_time | DATETIME | Début de session (heure locale Europe/Paris). **Sémantique dépendante de `source`** : `udp` = apparition du courant, `xlsx` = branchement du câble |
+| end_time | DATETIME | Fin de session (heure locale Europe/Paris). `udp` = disparition du courant, `xlsx` = débranchement |
 | duration_minutes | FLOAT | Durée en minutes |
 | energy_kwh | FLOAT | Énergie consommée |
 | hc_kwh | FLOAT | Part HC (calculée) |
@@ -381,7 +384,7 @@ L'historique v1.0.0 → v1.9.0 est tagué rétroactivement.
 | cost_eur | FLOAT | Coût calculé |
 | end_status | TEXT | Motif de fin : Pull Plug / Fix Time / Power Down / UDP Auto |
 | start_user | TEXT | Initiateur : Clock / RFID / UDP Auto |
-| source | TEXT | `xlsx` (import manuel) ou `udp` (enregistrement automatique) |
+| source | TEXT | `xlsx` (import manuel) ou `udp` (enregistrement automatique). Détermine aussi si la ventilation HC/HP est mesurée ou estimée — voir `has_estimated_split()` |
 | kind | TEXT | `charge` ou `precond` (préconditionnement habitacle) — v1.10.0 |
 | kind_locked | BOOLEAN | Type forcé manuellement : la règle de détection ne le réécrit plus |
 
@@ -457,13 +460,13 @@ sans accès base, exactement comme `tariff.compute_tariff()`.
 |---|---|---|
 | POST | `/api/import` | Import d'un fichier .xlsx |
 | GET | `/api/sessions` | Liste paginée + filtres (end_status, **kind**, start_date, end_date) |
-| GET | `/api/sessions/export` | Export CSV (mêmes filtres, colonne Type incluse) |
+| GET | `/api/sessions/export` | Export CSV (mêmes filtres, colonnes **Type** et **Répartition HC/HP** incluses) |
 | PATCH | `/api/sessions/{id}` | Corrige dates, énergie et/ou type (`kind`, `kind_locked`) |
 | DELETE | `/api/sessions/{id}` | Supprime une session |
 | GET | `/api/sessions/precond-analyze` | Créneaux de préconditionnement récurrents détectés dans l'historique |
 | POST | `/api/sessions/reclassify` | Rejoue la règle de détection (`?dry_run=true` pour simuler) |
-| GET | `/api/stats/daily` | Agrégats journaliers |
-| GET | `/api/stats/monthly` | Agrégats mensuels |
+| GET | `/api/stats/daily` | Agrégats journaliers (dont `estimated_kwh` / `estimated_sessions`) |
+| GET | `/api/stats/monthly` | Agrégats mensuels (dont `estimated_kwh` / `estimated_sessions`) |
 | GET | `/api/stats/hourly` | Fréquence horaire |
 | GET | `/api/stats/precond` | Agrégats préconditionnement (`?group_by=month\|day`) |
 | GET | `/api/imports` | Historique des imports |
@@ -781,6 +784,15 @@ git pull && docker compose up -d --build
   - les visuels de bornes et de véhicules sont envoyés depuis l'interface et stockés hors base, dans le volume de données : une restauration rendait l'app fonctionnelle mais amnésique côté images
   - tarball horodaté à côté du dump SQLite, même rétention de 30 jours, et dégradation propre si le dossier est vide ou absent
   - chemin surchargeable par `IMAGES_DIR`, déduit de `DB_PATH` par défaut
+
+### v1.10.9
+- [x] **Documentation remise à niveau** après la série v1.10.3 → v1.10.8
+  - la description des tendances décrivait encore « mois N vs mois N-1 », remplacée par la comparaison à période égale et son plancher de 7 jours
+  - sections Sessions et Paramètres complétées (chip « HC/HP estimée », section « Qualité de la répartition HC/HP »), récapitulatif annuel et son astérisque
+  - `/api/stats/daily` et `/api/stats/monthly` documentent `estimated_kwh` / `estimated_sessions`, l'export CSV sa nouvelle colonne
+  - **modèle de données** : la sémantique de `start_time` et `end_time` dépend de `source` — `udp` borne le courant, `xlsx` borne le branchement. C'est l'origine du biais tarifaire, ça n'était écrit nulle part
+  - légendes des captures alignées sur l'interface actuelle
+- [x] Pas de wiki : le dépôt Gogs n'en expose pas, la documentation vit dans `README.md` (utilisateur) et `CLAUDE.md` (conception)
 
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
