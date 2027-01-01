@@ -345,6 +345,12 @@ utile, puisqu'à nombre de trajets variable elle ne dépend que du froid.
    pas sur le commit de bump — ainsi `git describe` décrit tout commit et le tag correspond
    à l'état réellement déployé. L'historique est tagué de v1.0.0 à v1.9.0.
 4. **Push** — toujours `git push && git push github`
+   > **Jamais `git add -A` ni `git add .`** — `github` est un dépôt **public**.
+   > Ajouter les fichiers nommément. En v1.10.4 un `git add -A` a publié 13
+   > captures d'écran EVSEMaster (numéro de série, historique de charge,
+   > journal de notifications) ; il a fallu réécrire la tête et force-pusher.
+   > Le `.gitignore` couvre désormais la base, l'état d'exécution et `images/`,
+   > mais l'habitude reste la seule vraie protection.
 5. **Tests UI** — impossible depuis cet environnement de dev ; déployer sur la VM et vérifier en navigateur
 6. **Dépendances Python** — `requirements.txt` épingle aussi `pydantic` : `sqlmodel==0.0.21`
    ne démarre plus avec pydantic ≥ 2.12. Avant de relâcher une borne, vérifier qu'un
