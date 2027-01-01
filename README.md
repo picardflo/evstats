@@ -1,16 +1,21 @@
 # EVSE Stats WebUI (Morec / EVSEMaster)
 
-> 🇬🇧 **English summary below** — [Jump to English section](#english)
+**[🇬🇧 English](#english) · [🇫🇷 Français](#francais)**
 
-Interface web de visualisation et d'analyse des sessions de charge pour bornes **Morec / EVSEMaster**.
+Self-hosted web dashboard for **Morec / EVSEMaster** EV wallboxes: real-time UDP acquisition,
+XLSX import, and off-peak cost analysis for French EDF contracts.
 
-Deux modes d'acquisition des données :
-- **UDP direct** (v1.5+) : connexion temps réel à la borne, enregistrement automatique des sessions
-- **Import XLSX** : import manuel des exports EVSEMaster (compatible avec l'historique existant)
+*Tableau de bord auto-hébergé pour bornes **Morec / EVSEMaster** : acquisition UDP temps réel,
+import XLSX, analyse des coûts heures creuses / heures pleines.*
+
+> **English** is a self-contained overview — features, screenshots, install.
+> **Français** contient la documentation complète : architecture, protocole UDP, API REST,
+> modèle de données, déploiement et roadmap.
 
 ---
 
 <a name="english"></a>
+
 ## 🇬🇧 English
 
 **EVSE Stats** is a self-hosted web dashboard for visualising EV charging sessions from **Morec / EVSEMaster** wallboxes.
@@ -22,6 +27,7 @@ Two data acquisition modes are supported:
 > The HC/HP tariff split targets **French EDF contracts**. Rules are fully configurable from the Settings page (full-HC days, time windows). The **Tempo** tariff (3-tier: Blue/White/Red days published daily by RTE) is not yet supported as it requires a live external API.
 
 ### Features
+
 - Direct UDP integration — real-time voltage, current, power, automatic session recording
 - Live charge banner: energy consumed (kWh) + elapsed duration updated every 5 s
 - Import `.xlsx` exports with automatic deduplication
@@ -40,28 +46,28 @@ Two data acquisition modes are supported:
 
 ### Screenshots
 
-**Dashboard — KPIs, graphiques HC/HP, coût réel vs économies, bannière charge en cours, récapitulatif annuel**
-![Dashboard](https://github.com/user-attachments/assets/68d714c4-86bb-40b8-a61f-b95b9a126f24)
+> The interface is in French. Captions below describe what each page shows.
 
-**Import XLSX — drag & drop, historique des imports avec déduplication cross-source**
-![Import](https://github.com/user-attachments/assets/37ae41f7-5ebf-4f42-9b0e-02ea29645588)
+**Dashboard** — KPIs, HC/HP charts, real cost vs savings, cabin preconditioning block, yearly summary
+![Dashboard](docs/screenshots/dashboard.png)
 
-**Sessions de charge — tableau paginé, filtres par type, badges UDP / préconditionnement / répartition estimée, menu d'export CSV**
-![Sessions](https://github.com/user-attachments/assets/152f96e1-4427-48d2-85d5-a14384570fe1)
+**XLSX import** — drag & drop, import history with cross-source deduplication
+![Import](docs/screenshots/import.png)
 
-**Véhicule — specs, photo, données WLTP constructeur, KPIs au kilomètre**
-![Véhicule](https://github.com/user-attachments/assets/0961d5f1-fa46-4ff0-bc8b-ce9f449fd05d)
+**Charging sessions** — paginated table, filters by type, UDP / preconditioning / estimated-split badges, CSV export menu
+![Sessions](docs/screenshots/sessions.png)
 
-**Chargeurs — configuration borne UDP, test de connexion** *(IP et numéro de série masqués par défaut depuis v1.10.10)*
-![Chargeurs](https://github.com/user-attachments/assets/e08cffd6-3e6a-477f-b561-2c18a6638a8f)
+**Vehicle** — specs, photo, manufacturer WLTP figures, per-kilometre KPIs
+![Vehicle](docs/screenshots/vehicle.png)
 
-**Alertes — seuils kWh et € avec webhook**
-![Alertes](https://github.com/user-attachments/assets/e1f3a89a-d1ec-4db1-92aa-3ccb09b4ecb1)
+**Chargers** — UDP wallbox setup and connection test *(IP and serial number masked by default since v1.10.10)*
+![Chargers](docs/screenshots/chargers.png)
 
-**Paramètres — tarifs EDF, règles HC/HP, qualité de la répartition, préconditionnement habitacle**
-![Paramètres](https://github.com/user-attachments/assets/fd958b69-de27-44ef-aa39-3ee1e1091639)
+**Alerts** — monthly kWh and € thresholds with webhook, Awtrix NG clocks
+![Alerts](docs/screenshots/alerts.png)
 
----
+**Settings** — EDF tariffs, HC/HP rules, split quality, cabin preconditioning
+![Settings](docs/screenshots/settings.png)
 
 ### Quick start
 
@@ -89,6 +95,7 @@ services:
 See `docker-compose.override.yml.example` for a full homelab example.
 
 ### Stack
+
 | Layer | Technology |
 |---|---|
 | Backend | Python 3.12 · FastAPI · SQLModel · SQLite |
@@ -96,13 +103,28 @@ See `docker-compose.override.yml.example` for a full homelab example.
 | Container | Docker + Docker Compose |
 
 ### License
+
 MIT — see [LICENSE](LICENSE)
 
 ---
 
-## Fonctionnalités
+<a name="francais"></a>
 
-### Intégration UDP directe (v1.5+)
+## 🇫🇷 Français
+
+Interface web de visualisation et d'analyse des sessions de charge pour bornes **Morec / EVSEMaster**.
+
+Deux modes d'acquisition des données :
+- **UDP direct** (v1.5+) : connexion temps réel à la borne, enregistrement automatique des sessions
+- **Import XLSX** : import manuel des exports EVSEMaster (compatible avec l'historique existant)
+
+> Les captures d'écran de chaque page sont regroupées dans la [section anglaise](#english) — l'interface y est en français.
+
+---
+
+### Fonctionnalités
+
+#### Intégration UDP directe (v1.5+)
 
 - Page **Chargeurs** : ajout/modification/suppression de bornes via l'interface
 - Support IP ou FQDN (résolution DNS locale)
@@ -115,7 +137,7 @@ MIT — see [LICENSE](LICENSE)
 - **Bannière "Charge en cours"** sur le Dashboard : tension · courant · puissance · énergie · durée (rafraîchi toutes les 5 s)
 - **Persistance restart-proof** : l'état de la session active (start_time + énergie) survit aux redémarrages du backend
 
-### Préconditionnement habitacle (v1.10+)
+#### Préconditionnement habitacle (v1.10+)
 
 Les sessions courtes du matin ne sont pas des charges : ce sont les cycles de
 chauffage/dégivrage programmés dans les minuteries de climatisation de la
@@ -159,14 +181,14 @@ météo.
 > −10 °C). Toute l'énergie de ces sessions part donc dans l'habitacle : le
 > signal est propre, sans confondant thermique.
 
-### Import des données
+#### Import des données
 
 - Import manuel de fichiers `.xlsx` (drag & drop ou sélection)
 - Déduplication automatique des sessions (basée sur `Numéro d'enregistrement`)
 - **Déduplication cross-source** : si une session UDP couvre déjà la même plage horaire, la session XLS est ignorée à l'import — évite les doublons lors d'un réimport après mise en service UDP
 - Historique des imports (date, fichier, nouvelles sessions, doublons)
 
-### Calcul tarifaire
+#### Calcul tarifaire
 
 - Répartition HC / HP au niveau de la minute pour chaque session
 - Gestion des sessions chevauchant plusieurs plages tarifaires
@@ -174,7 +196,7 @@ météo.
 - Historique des périodes tarifaires avec `valid_from` (bon tarif selon la date de la session)
 - Recalcul des coûts sur toutes les sessions existantes en un clic
 
-### Véhicule
+#### Véhicule
 
 - Gestion multi-véhicules avec photo (JPEG/PNG/WebP)
 - Véhicule actif (modèle "imprimante par défaut") — un seul à la fois
@@ -184,7 +206,7 @@ météo.
 - **Indicateur d'écart** conso réelle vs WLTP été mixte (coloré vert/orange/rouge)
 - **Autocomplete** à la saisie du nom : 27 modèles pré-remplis (batterie + conso + 6 valeurs WLTP)
 
-### Dashboard
+#### Dashboard
 
 - **KPIs** : sessions, énergie, HC, HP, coût total, coût moyen/session, coût effectif c€/kWh, économies réalisées vs 100% HP
 - **Tendances** à période égale : les N premiers jours du mois courant face aux N premiers jours du mois précédent, masquées en-dessous de 7 jours écoulés (comparer un mois partiel à un mois complet affichait −96 % chaque 1er du mois)
@@ -195,7 +217,7 @@ météo.
 - **Récapitulatif annuel**, astérisque sur `% HC` et `Coût` pour les années dont la répartition HC/HP est estimée
 - **Bloc préconditionnement habitacle** : KPI + énergie moyenne par session et énergie totale, par mois (deux graphiques distincts — les deux grandeurs n'ont pas le même ordre de grandeur, un axe commun écraserait la moyenne)
 
-### Sessions
+#### Sessions
 
 - Tableau paginé avec filtres (statut de fin, **type de session**, plage de dates)
 - Chip visuel sur les sessions enregistrées automatiquement via UDP
@@ -204,7 +226,7 @@ météo.
 - Édition d'une session : dates, énergie, et **type** (Automatique / Charge / Préconditionnement)
 - **Menu d'export CSV** : sessions affichées · charges uniquement · préconditionnement uniquement · tout l'historique sans filtre
 
-### Paramètres
+#### Paramètres
 
 - Édition des tarifs HC et HP (en c€/kWh)
 - Règles HC/HP configurables : jours entièrement HC, plages horaires (plusieurs fenêtres possibles)
@@ -215,11 +237,11 @@ météo.
 
 ---
 
-## Contrat EDF
+### Contrat EDF
 
 **Option tarifaire** : Heures Creuses + Week-end + Mercredi — 12 kVA
 
-### Tarifs (au 16/03/2026)
+#### Tarifs (au 16/03/2026)
 
 | Type | Prix (c€/kWh) |
 |---|---|
@@ -230,7 +252,7 @@ météo.
 | HC mercredi | 17,24 |
 | HP mercredi | 17,24 |
 
-### Règles de classification HC/HP
+#### Règles de classification HC/HP
 
 | Période | Règle |
 |---|---|
@@ -242,7 +264,7 @@ météo.
 
 ---
 
-## Architecture technique
+### Architecture technique
 
 ```
 evstats/
@@ -284,7 +306,7 @@ evstats/
 └── .gitignore
 ```
 
-### Données persistantes (volume Docker)
+#### Données persistantes (volume Docker)
 
 ```
 /app/data/                       # Monté depuis /srv/docker_data/evstats/ sur la VM
@@ -294,7 +316,7 @@ evstats/
 └── vehicle_images/              # Photos des véhicules
 ```
 
-### Stack
+#### Stack détaillée
 
 | Couche | Technologie |
 |---|---|
@@ -306,7 +328,7 @@ evstats/
 
 ---
 
-## Protocole UDP EVSEMaster
+### Protocole UDP EVSEMaster
 
 Le backend communique directement avec les bornes Morec via le protocole UDP propriétaire EVSEMaster (reverse-engineered depuis [evsemasterudp](https://github.com/Oniric75/evsemasterudp)).
 
@@ -335,14 +357,14 @@ Borne  → StatusResponse 0x0004
 
 ---
 
-## Gestion des versions
+### Gestion des versions
 
 La version est définie dans un **unique fichier `VERSION`** à la racine du repo.
 
 - Le **backend** lit ce fichier et l'expose via `GET /api/version`
 - Le **frontend** interroge cet endpoint et affiche la version dans le footer
 
-### Incrémenter la version
+#### Incrémenter la version
 
 ```bash
 echo "1.9.0" > VERSION
@@ -366,9 +388,9 @@ L'historique v1.0.0 → v1.9.0 est tagué rétroactivement.
 
 ---
 
-## Modèle de données
+### Modèle de données
 
-### `chargingsession`
+#### `chargingsession`
 
 | Champ | Type | Description |
 |---|---|---|
@@ -388,7 +410,7 @@ L'historique v1.0.0 → v1.9.0 est tagué rétroactivement.
 | kind | TEXT | `charge` ou `precond` (préconditionnement habitacle) — v1.10.0 |
 | kind_locked | BOOLEAN | Type forcé manuellement : la règle de détection ne le réécrit plus |
 
-### `charger`
+#### `charger`
 
 | Champ | Type | Description |
 |---|---|---|
@@ -404,7 +426,7 @@ L'historique v1.0.0 → v1.9.0 est tagué rétroactivement.
 
 ---
 
-### `awtrixclock`
+#### `awtrixclock`
 
 Horloges Awtrix NG destinataires des notifications de charge (v1.9.0). Remplace
 le couple `awtrix_enabled` / `awtrix_url` de `alertconfig`, qui ne permettait
@@ -426,7 +448,7 @@ premier démarrage, puis sont ignorées.
 
 ---
 
-### `precondrule`
+#### `precondrule`
 
 Règle de détection du préconditionnement habitacle (singleton `id=1`, v1.10.0).
 Calquée sur le tableau de bord de la voiture : on y recopie les heures de départ
@@ -452,9 +474,9 @@ sans accès base, exactement comme `tariff.compute_tariff()`.
 
 ---
 
-## API REST
+### API REST
 
-### Sessions & stats
+#### Sessions & stats
 
 | Méthode | Endpoint | Description |
 |---|---|---|
@@ -471,7 +493,7 @@ sans accès base, exactement comme `tariff.compute_tariff()`.
 | GET | `/api/stats/precond` | Agrégats préconditionnement (`?group_by=month\|day`) |
 | GET | `/api/imports` | Historique des imports |
 
-### Configuration
+#### Configuration
 
 | Méthode | Endpoint | Description |
 |---|---|---|
@@ -486,7 +508,7 @@ sans accès base, exactement comme `tariff.compute_tariff()`.
 | GET/POST | `/api/alerts/awtrix/clocks` | Liste / ajoute une horloge Awtrix NG |
 | PUT/DELETE | `/api/alerts/awtrix/clocks/{id}` | Modifie / supprime une horloge |
 
-### Bornes EVSE (UDP)
+#### Bornes EVSE (UDP)
 
 | Méthode | Endpoint | Description |
 |---|---|---|
@@ -501,7 +523,7 @@ sans accès base, exactement comme `tariff.compute_tariff()`.
 | GET | `/api/chargers/live` | Cache statut de toutes les bornes (sans UDP) |
 | GET | `/api/chargers/active-charge` | Sessions actives : énergie + durée en temps réel |
 
-### Utilitaires
+#### Utilitaires
 
 | Méthode | Endpoint | Description |
 |---|---|---|
@@ -510,15 +532,15 @@ sans accès base, exactement comme `tariff.compute_tariff()`.
 
 ---
 
-## Déploiement
+### Déploiement
 
-### Prérequis VM
+#### Prérequis VM
 
 - Docker + Docker Compose
 - Caddy existant connecté au réseau Docker `home.lan`
 - Réseau en `host` pour le backend (nécessaire pour les broadcasts UDP LAN)
 
-### Installation
+#### Installation
 
 ```bash
 mkdir -p /srv/docker_data/evstats
@@ -528,7 +550,7 @@ cd evstats
 docker compose up -d --build
 ```
 
-### docker-compose.override.yml (homelab)
+#### docker-compose.override.yml (homelab)
 
 ```yaml
 services:
@@ -547,7 +569,7 @@ networks:
     external: true
 ```
 
-### Ajouter le bloc dans le Caddyfile existant
+#### Ajouter le bloc dans le Caddyfile existant
 
 ```caddy
 evstats.home.lan {
@@ -555,7 +577,7 @@ evstats.home.lan {
 }
 ```
 
-### Mise à jour
+#### Mise à jour
 
 ```bash
 cd /srv/docker_data/evstats
@@ -571,13 +593,13 @@ docker compose restart evstats-api   # nécessaire pour recharger VERSION (bind 
 > silencieusement différent. Côté Python, `requirements.txt` épingle aussi
 > `pydantic` : `sqlmodel==0.0.21` ne démarre plus avec pydantic ≥ 2.12.
 
-### Backup SQLite (cron)
+#### Backup SQLite (cron)
 
 ```bash
 0 3 * * * /srv/docker_data/evstats/scripts/backup.sh
 ```
 
-### Mise à jour de la base véhicules (autocomplete)
+#### Mise à jour de la base véhicules (autocomplete)
 
 Le fichier `frontend/public/vehicles_db.json` contient 27 modèles populaires du marché français avec leurs données WLTP (batterie, conso, été/hiver). Il est généré une fois et embarqué dans l'image Docker au build.
 
@@ -605,45 +627,45 @@ git pull && docker compose up -d --build
 
 ---
 
-## Roadmap
+### Roadmap
 
-### v1.0.0 — MVP
+#### v1.0.0 — MVP
 - [x] Import XLSX avec déduplication (`record_id`)
 - [x] Calcul HC/HP avec découpage minute-à-minute
 - [x] Dashboard : KPIs, graphiques, camembert, classement des mois
 - [x] Tarifs EDF configurables + recalcul global
 - [x] Export CSV, script backup SQLite
 
-### v1.1.0
+#### v1.1.0
 - [x] Historique des tarifs EDF avec périodes de validité
 - [x] Graphique fréquence horaire
 - [x] Alertes consommation mensuelle (webhook ntfy/Slack/Discord)
 - [x] Rapports PDF mensuels
 - [x] Footer version dynamique (fichier `VERSION` unique)
 
-### v1.2.0
+#### v1.2.0
 - [x] Correctifs responsive mobile
 - [x] Récapitulatif annuel + filtre par année
 
-### v1.3.0
+#### v1.3.0
 - [x] Page Véhicule : specs, photo, KPIs/km
 - [x] Publication open source (GitHub, MIT)
 
-### v1.4.0
+#### v1.4.0
 - [x] Règles HC/HP entièrement configurables depuis l'interface
 - [x] Jours entièrement HC paramétrables, plages horaires multiples
 
-### v1.4.1 — v1.4.2
+#### v1.4.1 — v1.4.2
 - [x] Bouton ⓘ tooltip sur les graphiques
 - [x] Véhicule actif (modèle imprimante par défaut), KPIs/km sur véhicule actif uniquement
 
-### v1.5.0
+#### v1.5.0
 - [x] Page Chargeurs : ajout/modification/suppression, photo, FQDN
 - [x] Intégration UDP directe (protocole EVSEMaster port 28376)
 - [x] Test de connexion avec découverte automatique du numéro de série
 - [x] Verrou asyncio : une seule session UDP à la fois
 
-### v1.6.0
+#### v1.6.0
 - [x] Polling automatique en arrière-plan (30 s veille, continu en charge)
 - [x] Détection automatique début/fin de charge (0.5 A / 0.1 A × 3)
 - [x] Enregistrement automatique des sessions UDP (HC/HP + coût calculés)
@@ -651,53 +673,53 @@ git pull && docker compose up -d --build
 - [x] Bannière "Charge en cours" sur le Dashboard (animation pulse)
 - [x] Chip UDP sur les sessions auto-enregistrées dans le tableau Sessions
 
-### v1.6.1
+#### v1.6.1
 - [x] Énergie session et durée en temps réel dans la bannière (rafraîchi toutes les 5 s)
 - [x] Compteur énergie hardware borne (payload [9:13], uint32 × 10 Wh) — précis même si cycles manqués
 - [x] Persistance restart-proof : `active_charges.json` dans le volume Docker
 - [x] Timezone Europe/Paris : `TZ=Europe/Paris` dans docker-compose + `datetime.now()`
 - [x] Script migration one-shot UTC → Europe/Paris pour les sessions existantes
 
-### v1.6.2
+#### v1.6.2
 - [x] Déduplication cross-source à l'import XLSX : sessions UDP existantes protégées contre le réimport (overlap temporel)
 
-### v1.6.3
+#### v1.6.3
 - [x] Données constructeur WLTP sur le profil véhicule : 6 valeurs été/hiver × mixte/autoroute/ville (kWh/100km)
 - [x] Autonomies théoriques calculées par cas d'usage
 - [x] Indicateur d'écart conso réelle vs WLTP été mixte (vert ≤0%, orange ≤+20%, rouge >+20%)
 
-### v1.7.0
+#### v1.7.0
 - [x] Autocomplete véhicule à la saisie : 27 modèles marché FR avec pré-remplissage automatique (batterie + conso + 6 valeurs WLTP)
 - [x] Script `scrape_ev_database.py` pour régénération de la base véhicules
 
-### v1.7.1
+#### v1.7.1
 - [x] Fix overflow compteur énergie UDP 16 bits (% 65536) — énergie ne se fige plus en cours de session
 
-### v1.7.2
+#### v1.7.2
 - [x] Fix compteur UDP — sanity check physique (reset compteur vs overflow 16 bits) : delta corrigé validé par durée × puissance max
 - [x] Édition et suppression de sessions via l'UI (énergie, dates, recalcul tarif automatique)
 
-### v1.7.3
+#### v1.7.3
 - [x] Compteur énergie delta incrémental poll-à-poll (counter_N − counter_N-1) — survit aux cycles manqués sans accumulation d'erreur
 
-### v1.7.4
+#### v1.7.4
 - [x] Fix compteur énergie UDP — champ correct bytes [9:13] uint32 × 10 Wh (le champ [15:17] uint16 était erroné)
 - [x] Suppression de la gestion overflow 16 bits (inutile avec un compteur 32 bits ~42 TWh)
 
-### v1.7.5
+#### v1.7.5
 - [x] Sanity-check anti-saut : delta compteur aberrant (ex. changement d'unité après restart) ignoré et compteur réinitialisé
 
-### v1.7.6
+#### v1.7.6
 - [x] Édition sessions — bouton modifier limité aux sessions UDP (les sessions XLSX sont fiables par nature)
 
-### v1.7.7
+#### v1.7.7
 - [x] Confirmation début de charge : 2 lectures consécutives > 0.5A requises (symétrique avec la fin)
 - [x] Élimine les micro-sessions fantômes sur les cycles de rééquilibrage post-charge
 
-### v1.7.8
+#### v1.7.8
 - [x] Seuil minimum d'énergie relevé à 0.1 kWh — filtre les micro-sessions DC-DC (charge batterie 12V accessoire)
 
-### v1.8.0
+#### v1.8.0
 - [x] Notifications horloge **Awtrix3** configurables depuis la page Alertes
 - [x] Début de charge : notification éphémère (couleur verte, réveil écran)
 - [x] Charge en cours : app persistante dans la rotation de l'horloge (énergie + durée), mise à jour toutes les N minutes (configurable)
@@ -705,7 +727,7 @@ git pull && docker compose up -d --build
 - [x] Bouton "Tester la connexion" depuis l'interface
 - [x] URL et intervalle configurables sans redéploiement (stockés en base, modifiables à chaud)
 
-### v1.9.0
+#### v1.9.0
 - [x] **Portage vers le firmware AWTRIX NG** — l'API d'AWTRIX 3 n'existe plus (routes en 404, clés de payload refusées en 422)
   - routes : `POST /api/notify` → `POST /api/v1/notifications`, `POST /api/custom?name=X` → `PUT /api/v1/apps/pushed/X`
   - suppression d'app : corps vide → `DELETE /api/v1/apps/X`
@@ -718,7 +740,7 @@ git pull && docker compose up -d --build
 - [x] Dépendances frontend figées — `package-lock.json` committé et retour à `npm ci` (builds reproductibles)
 - [x] `pydantic` épinglé `<2.12` — sqlmodel 0.0.21 ne démarre plus avec les versions suivantes (un rebuild produisait un container mort)
 
-### v1.10.0
+#### v1.10.0
 - [x] **Détection du préconditionnement habitacle** — les sessions courtes du matin (chauffage/dégivrage programmé dans la voiture) sont identifiées et séparées des vraies charges
   - règle calquée sur le tableau de bord de la LEAF : on y recopie les heures de départ des deux minuteries de climatisation
   - l'ancrage se fait sur l'heure de **fin** de session : le manuel ZE1 précise que le cycle s'arrête à l'heure programmée, alors que l'avance de déclenchement n'est pas documentée et varie avec le froid
@@ -730,18 +752,18 @@ git pull && docker compose up -d --build
 - [x] Chip ❄ et filtre par type dans la page Sessions, colonne Type dans l'export CSV
 - [x] **Menu d'export CSV** — sessions affichées, charges seules, préconditionnement seul, ou tout l'historique sans filtre
 
-### v1.10.1
+#### v1.10.1
 - [x] Créneau de préconditionnement par défaut ramené à `05:50` seul — mesuré sur un historique réel (16 sessions, 0.97 kWh et 31 min de moyenne). Le second créneau livré jusque-là était une supposition et n'attrapait aucune session
   - sans effet sur une installation existante : seule une base neuve part de ce défaut
 
-### v1.10.2
+#### v1.10.2
 - [x] **Correctif — l'édition d'une session décalait ses horodatages** d'une heure en hiver, deux en été
   - cause : `new Date(valeur).toISOString()` sur un champ `datetime-local`, alors que la base stocke des horodatages naïfs en heure locale — l'aller-retour perdait le fuseau
   - les dates partaient à chaque enregistrement, même inchangées : corriger le seul type d'une session suffisait à la décaler, et tronquait ses secondes au passage (le champ est à la minute)
   - les dates ne sont désormais envoyées que si elles ont changé, et sans conversion UTC
   - détecté par un contrôle de cohérence : deux sessions se chevauchaient sur une borne unique, ce qui est physiquement impossible
 
-### v1.10.3
+#### v1.10.3
 - [x] **Correctif — 412 sessions importées du XLSX étaient décalées** d'une heure en hiver, deux en été
   - cause : `backend/migrate_utc_to_paris.py`, un one-shot d'avril 2026 écrit en supposant que la borne exportait en **UTC**
   - **la borne Morec MC20CAPP exporte en heure locale Paris**, changement d'heure inclus — la conversion n'avait pas lieu d'être
@@ -751,7 +773,7 @@ git pull && docker compose up -d --build
   - après correction : **412/412 sessions alignées à la seconde** sur l'export de la borne, 0 chevauchement sur 599 sessions ; coût de la période XLSX 889.52 € → 909.40 €
   - le chemin d'import (`parser._parse_dt`) ne convertit aucun fuseau : les imports futurs étaient déjà corrects, seul le one-shot était en cause. Il est désormais neutralisé et refuse de s'exécuter
 
-### v1.10.4
+#### v1.10.4
 - [x] **Répartition HC/HP signalée comme estimée sur l'historique importé** — la borne horodate le branchement et le débranchement, pas la charge
   - sa colonne « Durée de charge » vaut exactement (fin − début) sur **494/494** enregistrements, et la puissance moyenne implicite médiane est de 3,0 kW contre ~6,6 kW réels
   - la voiture a une minuterie calée à **23:41**, juste après le début des heures creuses : 48 % des sessions attendent plus de 30 min entre le branchement et le courant, jusqu'à 7 h 40
@@ -761,31 +783,31 @@ git pull && docker compose up -d --build
   - bandeau Dashboard, astérisque sur le récapitulatif annuel, chip sur les lignes concernées, colonne « Répartition HC/HP » à l'export CSV
 - [x] **Énergie vérifiée contre la borne elle-même** — les 4 mois entièrement XLSX tombent au centième face à l'écran « Statistiques › Mois » de l'app EVSEMaster, agrégat indépendant de l'export ligne à ligne
 
-### v1.10.5
+#### v1.10.5
 - [x] **Correctif — les tendances mois-à-mois affichaient −96 % chaque 1er du mois**
   - cause : le mois courant, partiel, était comparé au mois précédent complet. Au 1er janvier, un seul jour (15,53 kWh) face à un décembre entier (384 kWh) donnait « −96 % » sur les quatre cartes, ce qui faisait croire à un effondrement là où il ne s'était rien passé
   - comparaison désormais à **période égale** : les N premiers jours du mois courant face aux N premiers jours du mois précédent, l'infobulle nommant explicitement la période comparée
   - en-dessous de 7 jours écoulés, plus aucune tendance n'est affichée : à 2 ou 3 jours la comparaison est honnête mais dénuée de sens pour un foyer qui ne charge pas tous les jours
 - [x] Captures d'écran EVSEMaster retirées du dépôt et ignorées (numéro de série, historique de charge et journal de notifications)
 
-### v1.10.6
+#### v1.10.6
 - [x] **Explication de la répartition HC/HP estimée déplacée vers Paramètres** — le bandeau occupait le haut du Dashboard et écrasait les chiffres qu'il devait seulement nuancer
   - nouvelle section « Qualité de la répartition HC/HP », juste sous les règles HC/HP qu'elle qualifie : volume estimé, part de l'historique, sessions concernées, date de bascule vers la mesure directe, et les quatre points (pourquoi, effet, ce qui reste exact, pourquoi on ne corrige pas)
   - la section se masque d'elle-même si l'historique ne contient plus d'estimé
   - le Dashboard conserve l'astérisque sur le récapitulatif annuel, à l'endroit exact où les chiffres concernés s'affichent
 
-### v1.10.7
+#### v1.10.7
 - [x] Espacement corrigé entre « Règles HC/HP » et « Qualité de la répartition HC/HP » dans Paramètres — la nouvelle carte posait une marge basse alors que la précédente n'en a pas, les deux se touchaient. Alignée sur la convention de la page (`mt`, comme la section préconditionnement)
 - [x] **`.gitignore` durci** — `*.db` ne couvrait pas `db.sqlite3`, qui traînait non ignoré sur la VM avec `active_charges.json` et `images/`. Un `git add -A` lancé là-bas aurait publié la base entière sur le dépôt public
 - [x] Règle ajoutée dans CLAUDE.md : **ne jamais utiliser `git add -A` ni `git add .`** sur ce dépôt, ajouter les fichiers nommément. Le `.gitignore` est un filet, pas une protection
 
-### v1.10.8
+#### v1.10.8
 - [x] **Le backup couvre désormais les photos téléversées** — `scripts/backup.sh` ne sauvegardait que la base SQLite
   - les visuels de bornes et de véhicules sont envoyés depuis l'interface et stockés hors base, dans le volume de données : une restauration rendait l'app fonctionnelle mais amnésique côté images
   - tarball horodaté à côté du dump SQLite, même rétention de 30 jours, et dégradation propre si le dossier est vide ou absent
   - chemin surchargeable par `IMAGES_DIR`, déduit de `DB_PATH` par défaut
 
-### v1.10.9
+#### v1.10.9
 - [x] **Documentation remise à niveau** après la série v1.10.3 → v1.10.8
   - la description des tendances décrivait encore « mois N vs mois N-1 », remplacée par la comparaison à période égale et son plancher de 7 jours
   - sections Sessions et Paramètres complétées (chip « HC/HP estimée », section « Qualité de la répartition HC/HP »), récapitulatif annuel et son astérisque
@@ -794,21 +816,31 @@ git pull && docker compose up -d --build
   - légendes des captures alignées sur l'interface actuelle
 - [x] Pas de wiki : le dépôt Gogs n'en expose pas, la documentation vit dans `README.md` (utilisateur) et `CLAUDE.md` (conception)
 
-### v1.10.10
+#### v1.10.10
 - [x] **Adresse IP et numéro de série masqués par défaut** sur la page Chargeurs
   - ces deux champs identifient le matériel et le réseau local, et se retrouvaient en clair sur les captures d'écran publiées dans un README public
   - affichés `192.168.•••.•••` et `••••••••••••9145` : les deux premiers octets sont universels sur un LAN, les quatre derniers chiffres figurent déjà dans le nom de la borne, donc la carte reste lisible sans rien livrer d'identifiant
   - un œil révèle les valeurs complètes d'un clic — l'IP reste nécessaire au diagnostic, elle ne doit simplement pas partir dans une capture sans qu'on l'ait voulu
   - le dévoilement n'est pas persistant : chaque rechargement repart masqué
 
-### À venir
+#### v1.10.11
+- [x] **README réorganisé en deux sections de langue** — le document mêlait un résumé anglais et une documentation française, avec des légendes de captures en français au milieu du bloc anglais
+  - `## 🇬🇧 English` (résumé autonome : fonctionnalités, captures, installation) puis `## 🇫🇷 Français` (documentation complète), avec une navigation en tête et des ancres explicites
+  - les titres français sont descendus d'un niveau pour devenir le contenu réel de leur section ; la seconde table « Stack » est renommée « Stack détaillée » pour ne plus produire deux ancres `#stack`
+  - légendes des captures traduites en anglais
+- [x] **Sept captures d'écran refaites** en v1.10.10, hébergées dans le dépôt (`docs/screenshots/`)
+  - la capture Chargeurs publiée jusque-là montrait le numéro de série de la borne en clair
+  - rendu headless à 1600 px, viewport calé sur la hauteur de page pour que la barre latérale ne s'arrête plus à mi-hauteur
+- [x] **Licence MIT** : `2026` → `2026-2027` (premier commit le 04/04/2026, travaux poursuivis en 2027)
+
+#### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)
 - [ ] Import automatique via partage de fichier (Nextcloud, etc.)
 
 ---
 
-## Contraintes connues
+### Contraintes connues
 
 - **Une seule session UDP à la fois** : l'app EVSEMaster mobile doit être fermée pendant les requêtes du poller (contrainte protocolaire). Les deux ne peuvent pas se connecter simultanément à la borne.
 - **Broadcasts intermittents** : si EVSEMaster se reconnecte en arrière-plan, le poller manque des cycles. L'énergie est néanmoins correcte grâce au compteur hardware absolu (delta entre deux polls réussis).
@@ -816,6 +848,6 @@ git pull && docker compose up -d --build
 
 ---
 
-## Auteur
+### Auteur
 
 Florian PICARD — [GitHub](https://github.com/picardflo)
