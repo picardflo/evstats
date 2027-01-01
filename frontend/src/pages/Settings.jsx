@@ -462,7 +462,10 @@ function SplitQualityInfo() {
   const premierMesuré = mesuré.length > 0 ? mesuré.sort()[0] : null
 
   return (
-    <Paper sx={{ p: 3, borderRadius: 3, mb: 3 }}>
+    // mt (et non mb) : le bloc « Règles HC/HP » qui précède n'a pas de marge
+    // basse, c'est au suivant de poser l'écart — même convention que
+    // PrecondSettings, sinon les deux cartes se touchent.
+    <Paper sx={{ p: 3, borderRadius: 3, mt: 3 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
         <TimerOffIcon sx={{ color: '#f59e0b' }} />
         <Typography variant="h6" fontWeight={600}>Qualité de la répartition HC/HP</Typography>

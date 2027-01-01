@@ -771,6 +771,11 @@ git pull && docker compose up -d --build
   - la section se masque d'elle-même si l'historique ne contient plus d'estimé
   - le Dashboard conserve l'astérisque sur le récapitulatif annuel, à l'endroit exact où les chiffres concernés s'affichent
 
+### v1.10.7
+- [x] Espacement corrigé entre « Règles HC/HP » et « Qualité de la répartition HC/HP » dans Paramètres — la nouvelle carte posait une marge basse alors que la précédente n'en a pas, les deux se touchaient. Alignée sur la convention de la page (`mt`, comme la section préconditionnement)
+- [x] **`.gitignore` durci** — `*.db` ne couvrait pas `db.sqlite3`, qui traînait non ignoré sur la VM avec `active_charges.json` et `images/`. Un `git add -A` lancé là-bas aurait publié la base entière sur le dépôt public
+- [x] Règle ajoutée dans CLAUDE.md : **ne jamais utiliser `git add -A` ni `git add .`** sur ce dépôt, ajouter les fichiers nommément. Le `.gitignore` est un filet, pas une protection
+
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)
