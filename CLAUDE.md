@@ -7,7 +7,7 @@ Contexte du projet pour les sessions Claude Code.
 **evstats** — Application de suivi des sessions de charge pour borne EVSE domestique.
 Stack : FastAPI (backend Python) + React + Vite (frontend) + Caddy (reverse proxy), le tout orchestré par Docker Compose.
 
-Version courante : voir `VERSION` (actuellement 1.10.1).
+Version courante : voir `VERSION` (actuellement 1.10.2).
 
 ## Déploiement
 
@@ -137,6 +137,28 @@ Aucun risque de collision : awtrixng-mgr ne gère que les apps nommées `ng` +
   - Si delta > puissance_max × Δt × 2 : saut aberrant ignoré (ex. restart avec changement d'unité)
 - **Seuil minimum** : sessions < 0.1 kWh ignorées (filtrage des cycles DC-DC 12V post-charge)
 - **Persistance** : `active_charges.json` survit aux restarts du container
+
+## Horodatages — naïfs, en heure locale
+
+La base stocke des `datetime` **naïfs en heure locale** (`TZ=Europe/Paris` sur
+le container API, `datetime.now()` côté poller). Aucun horodatage ne porte de
+fuseau, nulle part.
+
+**Le piège, corrigé en v1.10.2 :** côté frontend, ne jamais faire
+`new Date(valeur).toISOString()` sur la valeur d'un champ `datetime-local`.
+`new Date()` l'interprète en heure locale et `toISOString()` la rend en UTC —
+l'aller-retour retirait une heure en hiver et deux en été, **à chaque
+enregistrement**. La valeur d'un `datetime-local` est déjà exactement la forme
+attendue par le backend : on l'envoie telle quelle.
+
+**Corollaire :** un champ `datetime-local` est à la **minute**. Envoyer une date
+qu'on n'a pas modifiée tronque donc les secondes et microsecondes de l'original.
+Dans `handleSave` (`Sessions.jsx`), les dates ne partent que si elles ont
+changé — la condition n'est pas du confort, elle préserve la précision.
+
+> Indice de régression : deux sessions qui se chevauchent sur une borne unique,
+> physiquement impossible. Le contrôle vaut pour tout l'historique — trier par
+> `start_time` et vérifier que chaque fin précède le début suivant.
 
 ## Préconditionnement habitacle (v1.10.0)
 

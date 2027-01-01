@@ -730,6 +730,13 @@ git pull && docker compose up -d --build
 - [x] Créneau de préconditionnement par défaut ramené à `05:50` seul — mesuré sur un historique réel (16 sessions, 0.97 kWh et 31 min de moyenne). Le second créneau livré jusque-là était une supposition et n'attrapait aucune session
   - sans effet sur une installation existante : seule une base neuve part de ce défaut
 
+### v1.10.2
+- [x] **Correctif — l'édition d'une session décalait ses horodatages** d'une heure en hiver, deux en été
+  - cause : `new Date(valeur).toISOString()` sur un champ `datetime-local`, alors que la base stocke des horodatages naïfs en heure locale — l'aller-retour perdait le fuseau
+  - les dates partaient à chaque enregistrement, même inchangées : corriger le seul type d'une session suffisait à la décaler, et tronquait ses secondes au passage (le champ est à la minute)
+  - les dates ne sont désormais envoyées que si elles ont changé, et sans conversion UTC
+  - détecté par un contrôle de cohérence : deux sessions se chevauchaient sur une borne unique, ce qui est physiquement impossible
+
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)

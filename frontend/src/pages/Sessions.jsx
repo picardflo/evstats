@@ -131,8 +131,18 @@ export default function Sessions() {
       const payload = {}
       const newEnergy = parseFloat(editEnergy)
       if (!isNaN(newEnergy) && newEnergy !== editSession.energy_kwh) payload.energy_kwh = newEnergy
-      if (editStart) payload.start_time = new Date(editStart).toISOString()
-      if (editEnd)   payload.end_time   = new Date(editEnd).toISOString()
+      // PAS de `new Date(...).toISOString()` : le backend stocke des
+      // horodatages NAIFS en heure locale, et la valeur d'un champ
+      // `datetime-local` est déjà exactement cette forme. Convertir en UTC
+      // retirait une heure en hiver et deux en été, à chaque enregistrement.
+      //
+      // Et on n'envoie que ce qui a CHANGÉ, comme pour l'énergie juste au
+      // dessus : le champ est à la minute, donc un envoi inutile tronquerait
+      // les secondes d'une session qu'on ne voulait pas toucher.
+      if (editStart && editStart !== toLocalDatetimeInput(editSession.start_time))
+        payload.start_time = editStart
+      if (editEnd && editEnd !== toLocalDatetimeInput(editSession.end_time))
+        payload.end_time = editEnd
       // 'auto' relâche le verrou → la règle reprend la main sur cette session
       if (editKind === 'auto') payload.kind_locked = false
       else                     payload.kind = editKind
