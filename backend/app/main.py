@@ -46,6 +46,11 @@ Endpoints disponibles :
   POST   /api/chargers/{id}/test              Teste la connexion d'une borne enregistrée
   GET    /api/chargers/{id}/status            Statut temps réel d'une borne (V2)
   GET    /api/health                          Health check
+  GET    /api/db/stats                        État de la base SQLite (taille, espace récupérable, intégrité)
+  POST   /api/db/vacuum                       Compacte la base (VACUUM + PRAGMA optimize)
+  GET    /api/db/backup                       Télécharge une sauvegarde (?include_images=true → ZIP)
+  POST   /api/db/restore/inspect              Valide et résume une sauvegarde, sans rien écrire
+  POST   /api/db/restore                      Restaure une sauvegarde, puis redémarre l'API
 """
 
 import asyncio
@@ -54,15 +59,18 @@ import io
 import json
 import httpx
 import mimetypes
+import shutil
+import tempfile
 from pathlib import Path
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, date
 from typing import List, Optional
 
-from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, Query
+from fastapi import FastAPI, UploadFile, File, Form, Depends, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel
 from sqlmodel import Session, select, func
 
@@ -78,6 +86,7 @@ from .report import generate_monthly_pdf
 from . import udp_client
 from . import charger_poller
 from . import awtrix_notifier
+from . import maintenance
 
 # Répertoire de stockage des images véhicules (dans le volume Docker)
 IMAGES_DIR = Path("/app/data/images")
@@ -1881,3 +1890,182 @@ def version():
         return {"version": version_file.read_text().strip()}
     except FileNotFoundError:
         return {"version": "unknown"}
+
+
+# ── Maintenance de la base SQLite ────────────────────────────────────────────
+#
+# Conception et justifications dans backend/app/maintenance.py. Deux points
+# méritent d'être rappelés ici, au niveau des routes :
+#
+#   - la restauration ARRÊTE le processus après avoir répondu. C'est voulu :
+#     `restart: unless-stopped` relance le container et la réinitialisation
+#     repasse par le lifespan normal, sans bascule d'engine à chaud.
+#   - l'application n'a aucune authentification. N'importe qui sur le LAN peut
+#     donc télécharger la base et l'écraser. La suppression de sessions est déjà
+#     exposée de la même façon, mais la restauration est la première route
+#     capable de tout remplacer d'un appel : d'où le mot de confirmation exigé
+#     et l'instantané préalable, systématique.
+
+MAINTENANCE_CONFIRM = "RESTAURER"
+
+
+class VacuumResult(BaseModel):
+    before_bytes: int
+    after_bytes: int
+    reclaimed_bytes: int
+    duration_ms: int
+
+
+class RestoreResult(BaseModel):
+    restored: bool
+    sessions: int
+    safety_snapshot: Optional[str] = None
+    restored_images: int = 0
+    restarting: bool = True
+    message: str
+
+
+def _maintenance_error(e: maintenance.MaintenanceError) -> HTTPException:
+    status = 409 if isinstance(e, maintenance.DatabaseBusy) else 400
+    return HTTPException(status_code=status, detail=str(e))
+
+
+@app.get("/api/db/stats")
+def db_stats():
+    """
+    État de la base : taille, espace récupérable par VACUUM, intégrité, lignes
+    par table, dates des dernières opérations de maintenance.
+
+    `vacuum_recommended` exige à la fois 1 Mo et 10 % de pages libres : sans la
+    borne absolue, le drapeau serait levé en permanence sur une petite base où
+    il n'y a rien à gagner.
+    """
+    try:
+        return maintenance.db_stats()
+    except maintenance.MaintenanceError as e:
+        raise _maintenance_error(e)
+
+
+@app.post("/api/db/vacuum", response_model=VacuumResult)
+def db_vacuum():
+    """Compacte la base (VACUUM + PRAGMA optimize). 409 si le poller tient le verrou."""
+    try:
+        return maintenance.run_vacuum()
+    except maintenance.MaintenanceError as e:
+        raise _maintenance_error(e)
+
+
+@app.get("/api/db/backup")
+def db_backup(
+    include_images: bool = Query(False, description="Inclure images/ dans un ZIP avec manifeste"),
+):
+    """
+    Télécharge un instantané cohérent de la base, produit par l'API de sauvegarde
+    en ligne de SQLite — sûr même pendant que le poller écrit.
+
+    Complète `scripts/backup.sh` (sauvegarde périodique sur la VM) sans le
+    remplacer : celle-ci est la sauvegarde ponctuelle, récupérée sur son poste
+    avant une manœuvre risquée.
+    """
+    workdir = Path(tempfile.mkdtemp(prefix="evstats-backup-"))
+    try:
+        path, filename = maintenance.build_backup(workdir, include_images)
+    except maintenance.MaintenanceError as e:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise _maintenance_error(e)
+
+    # Le répertoire temporaire n'est supprimé qu'une fois la réponse envoyée.
+    return FileResponse(
+        path,
+        filename=filename,
+        media_type="application/zip" if include_images else "application/vnd.sqlite3",
+        background=BackgroundTask(shutil.rmtree, workdir, ignore_errors=True),
+    )
+
+
+@app.post("/api/db/restore/inspect")
+async def db_restore_inspect(file: UploadFile = File(...)):
+    """
+    Valide une sauvegarde et résume son contenu **sans rien écrire**.
+
+    C'est la moitié utile de la restauration : voir la date, la version, le
+    nombre de sessions et la plage couverte avant de décider d'écraser.
+    """
+    workdir = Path(tempfile.mkdtemp(prefix="evstats-inspect-"))
+    try:
+        upload = workdir / "upload.bin"
+        with upload.open("wb") as out:
+            shutil.copyfileobj(file.file, out)
+        unpacked = maintenance.unpack_upload(upload, workdir)
+        info = maintenance.inspect_db(unpacked["db"])
+        info["kind"] = unpacked["kind"]
+        info["manifest"] = unpacked["manifest"]
+        info["has_images"] = unpacked["images"] is not None
+        info["filename"] = file.filename
+        return info
+    except maintenance.MaintenanceError as e:
+        raise _maintenance_error(e)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+@app.post("/api/db/restore", response_model=RestoreResult, status_code=202)
+async def db_restore(
+    file: UploadFile = File(...),
+    confirm: str = Form(..., description=f"Doit valoir exactement « {MAINTENANCE_CONFIRM} »"),
+    restore_images: bool = Form(True),
+):
+    """
+    Remplace la base par la sauvegarde fournie, puis **arrête le processus** :
+    Docker relance le container et tout se réinitialise par le lifespan normal.
+
+    Un instantané de la base courante part dans `backups/pre_restore_*.sqlite3`
+    avant la moindre écriture — c'est l'annulation.
+    """
+    if confirm != MAINTENANCE_CONFIRM:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Confirmation absente ou incorrecte : saisir « {MAINTENANCE_CONFIRM} ».",
+        )
+
+    workdir = Path(tempfile.mkdtemp(prefix="evstats-restore-"))
+    try:
+        upload = workdir / "upload.bin"
+        with upload.open("wb") as out:
+            shutil.copyfileobj(file.file, out)
+        unpacked = maintenance.unpack_upload(upload, workdir)
+        info = maintenance.inspect_db(unpacked["db"])
+
+        # Le poller écrit dans la base qu'on remplace : on le coupe avant.
+        charger_poller.stop_poller()
+        charger_poller._active_charges.clear()
+
+        try:
+            result = maintenance.install(
+                unpacked["db"],
+                unpacked["images"] if (restore_images and unpacked["images"]) else None,
+            )
+        except Exception:
+            # Échec APRÈS l'arrêt du poller : comme on ne redémarrera pas le
+            # processus, il faut le relancer, sinon l'app reste sourde à la
+            # borne jusqu'au prochain déploiement.
+            charger_poller.start_poller()
+            raise
+    except maintenance.MaintenanceError as e:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise _maintenance_error(e)
+    except Exception:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
+
+    maintenance.schedule_exit()
+    return RestoreResult(
+        restored=True,
+        sessions=info["sessions"],
+        safety_snapshot=result["safety_snapshot"],
+        restored_images=result["restored_images"],
+        message=(
+            f"{info['sessions']} session(s) restaurées. "
+            "L'API redémarre ; elle répondra de nouveau dans quelques secondes."
+        ),
+    )

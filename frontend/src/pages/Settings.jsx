@@ -14,6 +14,11 @@
  * de départ programmées dans les minuteries de climatisation de la voiture,
  * détection automatique des créneaux récurrents, reclassement de l'historique.
  *
+ * v1.11.0 : section « Maintenance de la base » — état SQLite, VACUUM,
+ * sauvegarde téléchargeable et restauration. La restauration arrête le
+ * processus backend après avoir répondu : le container redémarre et tout se
+ * réinitialise par le lifespan normal, sans bascule d'engine à chaud.
+ *
  * v1.10.6 : section « Qualité de la répartition HC/HP » — explique pourquoi le
  * découpage HC/HP de l'historique importé est estimé et non mesuré. Elle vit
  * ici, à côté des règles HC/HP qu'elle qualifie, plutôt que sur le Dashboard
@@ -25,6 +30,7 @@ import {
   Divider, Grid, Chip, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, IconButton, Dialog, DialogTitle, DialogContent,
   DialogActions, Checkbox, FormControlLabel, FormGroup, Switch, Tooltip,
+  LinearProgress, Stack,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import DeleteIcon from '@mui/icons-material/Delete'
@@ -34,11 +40,17 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import AcUnitIcon from '@mui/icons-material/AcUnit'
 import QueryStatsIcon from '@mui/icons-material/QueryStats'
 import TimerOffIcon from '@mui/icons-material/TimerOff'
+import StorageIcon from '@mui/icons-material/Storage'
+import DownloadIcon from '@mui/icons-material/Download'
+import CompressIcon from '@mui/icons-material/Compress'
+import RestoreIcon from '@mui/icons-material/Restore'
+import WarningAmberIcon from '@mui/icons-material/WarningAmber'
 import {
   fetchTariffConfig, fetchTariffPeriods, addTariffPeriod,
   deleteTariffPeriod, recalculateCosts, fetchTariffRule, updateTariffRule,
   fetchPrecondRule, updatePrecondRule, analyzePrecondSlots, reclassifySessions,
   fetchMonthlyStats,
+  fetchDbStats, vacuumDb, dbBackupUrl, inspectDbBackup, restoreDb, waitForApi,
 } from '../api/client'
 
 const DAY_LABELS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
@@ -386,6 +398,8 @@ export default function Settings() {
       <SplitQualityInfo />
 
       <PrecondSettings />
+
+      <DbMaintenance />
 
       {/* Dialog ajout période */}
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="xs" fullWidth>
@@ -843,5 +857,328 @@ function PrecondSettings() {
         </Typography>
       </Box>
     </Paper>
+  )
+}
+
+
+// ── Maintenance de la base SQLite (v1.11.0) ──────────────────────────────────
+
+const RESTORE_CONFIRM = 'RESTAURER'
+
+function fmtBytes(n) {
+  if (n == null) return '—'
+  if (n < 1024) return `${n} o`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} Ko`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} Mo`
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} Go`
+}
+
+function fmtWhen(iso) {
+  if (!iso) return 'jamais'
+  const d = new Date(iso)
+  return isNaN(d) ? iso : d.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
+}
+
+function DbMaintenance() {
+  const [stats, setStats]     = useState(null)
+  const [busy, setBusy]       = useState(null)   // 'vacuum' | 'restore' | null
+  const [msg, setMsg]         = useState(null)   // { severity, text }
+  const [dialogOpen, setDialogOpen] = useState(false)
+
+  const load = useCallback(() => {
+    fetchDbStats().then(setStats).catch(() => setStats(null))
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  async function handleVacuum() {
+    setBusy('vacuum'); setMsg(null)
+    try {
+      const r = await vacuumDb()
+      setMsg({
+        severity: r.reclaimed_bytes > 0 ? 'success' : 'info',
+        text: r.reclaimed_bytes > 0
+          ? `Base compactée : ${fmtBytes(r.reclaimed_bytes)} récupérés (${fmtBytes(r.before_bytes)} → ${fmtBytes(r.after_bytes)}) en ${r.duration_ms} ms.`
+          : `Base déjà compacte : rien à récupérer (${r.duration_ms} ms).`,
+      })
+      load()
+    } catch (e) {
+      // 409 = le poller tient le verrou d'écriture ; ce n'est pas une erreur grave.
+      setMsg({
+        severity: e?.response?.status === 409 ? 'warning' : 'error',
+        text: e?.response?.data?.detail || 'Échec du compactage.',
+      })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  if (!stats) return null
+
+  const sessions = stats.tables?.chargingsession ?? 0
+
+  return (
+    // mt et non mb : même convention que les cartes précédentes de la page.
+    <Paper sx={{ p: 3, borderRadius: 3, mt: 3 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+        <StorageIcon sx={{ color: '#06b6d4' }} />
+        <Typography variant="h6" fontWeight={600}>Maintenance de la base</Typography>
+        {!stats.integrity_ok && (
+          <Chip size="small" color="error" icon={<WarningAmberIcon />} label="Intégrité en défaut" />
+        )}
+      </Box>
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Toute l'application tient dans un seul fichier SQLite. Les sauvegardes produites ici
+        sont des instantanés cohérents, pris pendant que le poller écrit.
+      </Typography>
+
+      <Grid container spacing={2} sx={{ mb: 2 }}>
+        <Grid item xs={6} sm={3}>
+          <Typography variant="caption" color="text.secondary">Taille de la base</Typography>
+          <Typography variant="h6" fontWeight={700}>{fmtBytes(stats.file_bytes)}</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {sessions} session{sessions > 1 ? 's' : ''}
+          </Typography>
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <Typography variant="caption" color="text.secondary">Espace récupérable</Typography>
+          <Typography variant="h6" fontWeight={700}
+            sx={{ color: stats.vacuum_recommended ? '#f59e0b' : 'text.primary' }}>
+            {fmtBytes(stats.free_bytes)}
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            {stats.free_pct} % du fichier
+          </Typography>
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <Typography variant="caption" color="text.secondary">Photos téléversées</Typography>
+          <Typography variant="h6" fontWeight={700}>{fmtBytes(stats.images_bytes)}</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {stats.images_count} fichier{stats.images_count > 1 ? 's' : ''}
+          </Typography>
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <Typography variant="caption" color="text.secondary">Dernière sauvegarde</Typography>
+          <Typography variant="h6" fontWeight={700} sx={{ color: '#06d6a0' }}>
+            {stats.last_backup ? fmtWhen(stats.last_backup).split(' ')[0] : '—'}
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            depuis cette page
+          </Typography>
+        </Grid>
+      </Grid>
+
+      {msg && <Alert severity={msg.severity} sx={{ mb: 2 }} onClose={() => setMsg(null)}>{msg.text}</Alert>}
+      {busy && <LinearProgress sx={{ mb: 2 }} />}
+
+      <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+        <Button variant="contained" startIcon={<DownloadIcon />}
+          href={dbBackupUrl(false)} disabled={!!busy}>
+          Télécharger la base
+        </Button>
+        <Button variant="outlined" startIcon={<DownloadIcon />}
+          href={dbBackupUrl(true)} disabled={!!busy}>
+          Base + photos (.zip)
+        </Button>
+        <Tooltip title={stats.vacuum_recommended
+          ? `${fmtBytes(stats.free_bytes)} de pages libres : le compactage vaut le coup.`
+          : `Seulement ${fmtBytes(stats.free_bytes)} de pages libres — le compactage est possible, mais ne changera presque rien.`}>
+          <span>
+            <Button variant="outlined" startIcon={<CompressIcon />}
+              onClick={handleVacuum} disabled={!!busy}
+              color={stats.vacuum_recommended ? 'warning' : 'primary'}>
+              Optimiser (VACUUM)
+              {stats.vacuum_recommended && (
+                <Chip size="small" color="warning" label="recommandé" sx={{ ml: 1 }} />
+              )}
+            </Button>
+          </span>
+        </Tooltip>
+        <Box sx={{ flexGrow: 1 }} />
+        <Button variant="outlined" color="error" startIcon={<RestoreIcon />}
+          onClick={() => setDialogOpen(true)} disabled={!!busy}>
+          Restaurer…
+        </Button>
+      </Stack>
+
+      <Divider sx={{ my: 2 }} />
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        <strong>Sauvegarde.</strong> L'instantané passe par l'API de sauvegarde en ligne de
+        SQLite, pas par une copie de fichier : il est cohérent même si une charge est en
+        cours d'enregistrement. Le ZIP ajoute les photos de bornes et de véhicules, plus un
+        manifeste (version, date, empreinte SHA-256).
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        <strong>Ça ne remplace pas le cron.</strong> <code>scripts/backup.sh</code> reste la
+        sauvegarde périodique sur la VM ; celle-ci est la sauvegarde ponctuelle, récupérée
+        sur son poste avant une manœuvre risquée.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        <strong>Compactage.</strong> Supprimer des sessions laisse des pages libres dans le
+        fichier ; <code>VACUUM</code> le reconstruit sans elles. Sur une base de cette taille
+        le gain est généralement négligeable — le chiffre ci-dessus dit s'il y a lieu.
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        <strong>Restauration.</strong> La base courante est d'abord copiée dans
+        {' '}<code>backups/pre_restore_*.sqlite3</code> — c'est l'annulation. L'API s'arrête
+        ensuite pour redémarrer proprement : quelques secondes d'indisponibilité, le temps
+        que Docker relance le container.
+      </Typography>
+
+      <RestoreDialog
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        onBusy={setBusy}
+        onDone={(m) => { setMsg(m); load() }}
+      />
+    </Paper>
+  )
+}
+
+/**
+ * Restauration en deux temps : on inspecte d'abord le fichier sans rien écrire,
+ * on montre ce qu'il contient, et seulement ensuite on autorise l'écrasement.
+ * Voir ce qu'on s'apprête à remplacer est la moitié utile de la fonction.
+ */
+function RestoreDialog({ open, onClose, onBusy, onDone }) {
+  const [file, setFile]         = useState(null)
+  const [info, setInfo]         = useState(null)
+  const [error, setError]       = useState(null)
+  const [confirm, setConfirm]   = useState('')
+  const [restoreImages, setRestoreImages] = useState(true)
+  const [phase, setPhase]       = useState('idle')   // idle | inspecting | ready | restoring | waiting
+
+  function reset() {
+    setFile(null); setInfo(null); setError(null); setConfirm(''); setPhase('idle')
+  }
+
+  async function handlePick(e) {
+    const f = e.target.files?.[0]
+    e.target.value = ''            // permet de re-sélectionner le même fichier
+    if (!f) return
+    setFile(f); setInfo(null); setError(null); setConfirm(''); setPhase('inspecting')
+    try {
+      setInfo(await inspectDbBackup(f))
+      setPhase('ready')
+    } catch (err) {
+      setError(err?.response?.data?.detail || 'Fichier illisible.')
+      setPhase('idle')
+    }
+  }
+
+  async function handleRestore() {
+    setPhase('restoring'); onBusy('restore'); setError(null)
+    try {
+      const r = await restoreDb(file, { confirm, restoreImages })
+      setPhase('waiting')
+      const version = await waitForApi()
+      onDone({
+        severity: 'success',
+        text: `${r.sessions} session(s) restaurées — API revenue en v${version}. `
+            + `Annulation possible depuis ${r.safety_snapshot || 'l’instantané préalable'}.`,
+      })
+      reset(); onClose()
+    } catch (err) {
+      setError(err?.response?.data?.detail || err.message || 'Échec de la restauration.')
+      setPhase('ready')
+    } finally {
+      onBusy(null)
+    }
+  }
+
+  const locked = phase === 'restoring' || phase === 'waiting'
+
+  return (
+    <Dialog open={open} onClose={locked ? undefined : () => { reset(); onClose() }} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <RestoreIcon color="error" /> Restaurer une sauvegarde
+      </DialogTitle>
+      <DialogContent>
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          La base courante sera remplacée. Une copie part dans
+          {' '}<code>backups/pre_restore_*.sqlite3</code> avant toute écriture, et l'API
+          redémarre ensuite.
+        </Alert>
+
+        <Button variant="outlined" component="label" disabled={locked} sx={{ mb: 2 }}>
+          {file ? file.name : 'Choisir un fichier .sqlite3 ou .zip'}
+          <input type="file" hidden accept=".sqlite3,.db,.zip" onChange={handlePick} />
+        </Button>
+
+        {phase === 'inspecting' && <LinearProgress sx={{ mb: 2 }} />}
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+        {info && (
+          <Box sx={{ mb: 2 }}>
+            <Typography variant="subtitle2" sx={{ mb: 1 }}>Contenu du fichier</Typography>
+            <Table size="small">
+              <TableBody>
+                <TableRow>
+                  <TableCell>Sessions</TableCell>
+                  <TableCell align="right"><strong>{info.sessions}</strong></TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell>Période couverte</TableCell>
+                  <TableCell align="right">
+                    {info.first_session ? `${info.first_session.slice(0, 10)} → ${info.last_session.slice(0, 10)}` : '—'}
+                  </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell>Taille</TableCell>
+                  <TableCell align="right">{fmtBytes(info.file_bytes)}</TableCell>
+                </TableRow>
+                {info.manifest && (
+                  <TableRow>
+                    <TableCell>Produite par</TableCell>
+                    <TableCell align="right">
+                      v{info.manifest.app_version} · {fmtWhen(info.manifest.created_at)}
+                    </TableCell>
+                  </TableRow>
+                )}
+                {info.missing_tables?.length > 0 && (
+                  <TableRow>
+                    <TableCell>Schéma</TableCell>
+                    <TableCell align="right">
+                      <Tooltip title={info.missing_tables.join(', ')}>
+                        <span>{info.missing_tables.length} table(s) à créer au redémarrage</span>
+                      </Tooltip>
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+
+            {info.has_images && (
+              <FormControlLabel
+                sx={{ mt: 1 }}
+                control={<Checkbox checked={restoreImages} disabled={locked}
+                  onChange={(e) => setRestoreImages(e.target.checked)} />}
+                label="Restaurer aussi les photos contenues dans l'archive"
+              />
+            )}
+
+            <TextField
+              fullWidth size="small" sx={{ mt: 2 }} disabled={locked}
+              label={`Saisir ${RESTORE_CONFIRM} pour confirmer`}
+              value={confirm} onChange={(e) => setConfirm(e.target.value)}
+            />
+          </Box>
+        )}
+
+        {phase === 'waiting' && (
+          <Alert severity="info" icon={<CircularProgress size={18} />}>
+            Base remplacée. Redémarrage de l'API en cours…
+          </Alert>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => { reset(); onClose() }} disabled={locked}>Annuler</Button>
+        <Button variant="contained" color="error" onClick={handleRestore}
+          disabled={locked || !info || confirm !== RESTORE_CONFIRM}>
+          Restaurer et redémarrer
+        </Button>
+      </DialogActions>
+    </Dialog>
   )
 }

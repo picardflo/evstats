@@ -43,6 +43,7 @@ Two data acquisition modes are supported:
 - Hourly frequency chart
 - **Honest HC/HP split**: the charger timestamps plug-in and unplug, not charging, so the split of imported sessions is flagged as estimated (an upper bound on cost) rather than silently trusted
 - CSV export (all sessions, charges only, or preconditioning only), SQLite backup script covering the database and uploaded photos
+- **Database maintenance from the Settings page**: size and reclaimable space, `VACUUM`, downloadable consistent snapshot (database alone, or a ZIP with uploaded photos and a manifest), and restore gated behind an automatic safety snapshot
 
 ### Screenshots
 
@@ -234,6 +235,50 @@ météo.
 - **Qualité de la répartition HC/HP** : volume et part de l'historique dont la ventilation horaire est estimée, date de bascule vers la mesure directe, et ce que cela change sur le coût. La section se masque d'elle-même si l'historique n'en contient plus
 - **Préconditionnement habitacle** : créneaux de départ, tolérance, plafonds durée/énergie, analyse d'historique et reclassement
 - Alertes consommation mensuelle (seuil kWh / €, webhook ntfy/Slack/Discord)
+
+---
+
+#### Maintenance de la base (v1.11.0)
+
+Carte **Maintenance de la base** en bas de la page Paramètres : état du fichier,
+sauvegarde téléchargeable, `VACUUM`, restauration.
+
+Trois partis pris, détaillés dans `backend/app/maintenance.py`.
+
+1. **La sauvegarde passe par l'API de sauvegarde en ligne de SQLite**
+   (`sqlite3.Connection.backup`), jamais par une copie de fichier : l'instantané
+   est cohérent même pendant que le poller écrit. Accessoirement, aucune
+   dépendance au binaire `sqlite3`, absent de l'image Docker.
+2. **La restauration ne bascule pas à chaud.** Elle écrit le fichier puis arrête
+   le processus : `restart: unless-stopped` relance le container et la
+   réinitialisation repasse par le `lifespan` normal. Jeter l'engine SQLAlchemy
+   sous les requêtes en vol demanderait beaucoup de code fragile pour économiser
+   une dizaine de secondes sur une opération lancée à la main.
+3. **On ne remplace jamais sans filet** : la base courante part dans
+   `backups/pre_restore_*.sqlite3` avant la moindre écriture, les 5 derniers
+   conservés. La rétention de `scripts/backup.sh` filtre sur `evstats_*.db` et
+   ne les voit pas — la purge est donc faite dans le code.
+
+La restauration se fait en deux temps : `/restore/inspect` valide le fichier et
+résume ce qu'il contient **sans rien écrire**, puis `/restore` exige la
+confirmation littérale `RESTAURER`. Une sauvegarde produite par un schéma
+antérieur est **acceptée**, pas refusée : `create_db()` et `_migrate()`
+complètent au redémarrage — la refuser la rendrait inutile le jour où elle sert.
+
+> `VACUUM` n'est **recommandé** que si les pages libres dépassent à la fois
+> 512 Ko et 20 % du fichier. Sur une base de quelques centaines de sessions, la
+> recommandation ne se lèvera presque jamais : récupérer 70 % de presque rien ne
+> change rien. Le bouton reste actif et l'interface affiche le chiffre réel.
+
+> Cette sauvegarde **ne remplace pas** le cron de `scripts/backup.sh` : celui-ci
+> est la sauvegarde périodique sur la VM, celle de l'interface est la sauvegarde
+> ponctuelle, récupérée sur son poste avant une manœuvre risquée.
+
+> **L'application n'a aucune authentification.** Ces routes permettent à
+> quiconque sur le LAN de télécharger la base et de l'écraser. La suppression de
+> sessions est déjà exposée de la même façon, mais la restauration est la
+> première route capable de tout remplacer d'un appel : d'où le mot de
+> confirmation exigé et l'instantané préalable systématique.
 
 ---
 
@@ -529,6 +574,16 @@ sans accès base, exactement comme `tariff.compute_tariff()`.
 |---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/version` | Version de l'application |
+
+#### Maintenance de la base (v1.11.0)
+
+| Méthode | Endpoint | Description |
+|---|---|---|
+| GET | `/api/db/stats` | Taille, espace récupérable, intégrité, lignes par table, dates de maintenance |
+| POST | `/api/db/vacuum` | Compacte la base (`VACUUM` + `PRAGMA optimize`) — 409 si le poller tient le verrou |
+| GET | `/api/db/backup` | Télécharge un instantané (`?include_images=true` → ZIP avec photos et manifeste) |
+| POST | `/api/db/restore/inspect` | Valide et résume une sauvegarde **sans rien écrire** |
+| POST | `/api/db/restore` | Restaure (confirmation `RESTAURER` obligatoire), puis **arrête l'API pour redémarrage** |
 
 ---
 
@@ -832,6 +887,18 @@ git pull && docker compose up -d --build
   - la capture Chargeurs publiée jusque-là montrait le numéro de série de la borne en clair
   - rendu headless à 1600 px, viewport calé sur la hauteur de page pour que la barre latérale ne s'arrête plus à mi-hauteur
 - [x] **Licence MIT** : `2026` → `2026-2027` (premier commit le 04/04/2026, travaux poursuivis en 2027)
+
+#### v1.11.0
+- [x] **Maintenance de la base SQLite** depuis la page Paramètres — état, `VACUUM`, sauvegarde, restauration
+  - `GET /api/db/stats` : taille, espace récupérable, intégrité, lignes par table ; `vacuum_recommended` exige 512 Ko **et** 20 % de pages libres, le ratio seul se lèverait en permanence sur une petite base
+  - sauvegarde par `sqlite3.Connection.backup()` et non par copie de fichier : cohérente même pendant que le poller écrit, et sans dépendance au binaire `sqlite3` absent de l'image
+  - `?include_images=true` produit un ZIP avec les photos et un manifeste (version, date, SHA-256)
+  - restauration en deux temps : `/restore/inspect` valide et résume sans rien écrire, puis `/restore` exige la confirmation littérale `RESTAURER`
+  - un instantané de la base courante part dans `backups/pre_restore_*.sqlite3` avant toute écriture — c'est l'annulation ; 5 conservés, purge propre au code puisque la rétention de `backup.sh` filtre sur un autre préfixe
+  - une sauvegarde d'un schéma antérieur est **acceptée**, pas refusée : `create_db()` et `_migrate()` complètent au redémarrage
+  - archives ZIP contrôlées contre la traversée de chemin ; base corrompue rejetée par `integrity_check`, qui lève parfois au lieu de répondre
+  - la restauration **arrête le processus** après avoir répondu : `restart: unless-stopped` relance le container et tout se réinitialise par le `lifespan` normal, plutôt que de jeter l'engine SQLAlchemy sous les requêtes en vol
+  - `active_charges.json` purgé à la restauration : une charge en vol appartient à la base remplacée
 
 #### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE

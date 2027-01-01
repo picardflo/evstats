@@ -62,6 +62,7 @@ backend/app/
   parser.py          — Import XLSX (historique)
   report.py          — Export/rapports
   awtrix_notifier.py — Notifications horloges Awtrix NG (multi-horloge)
+  maintenance.py     — Base SQLite : état, VACUUM, sauvegarde, restauration
 
 frontend/src/
   pages/             — Dashboard, Sessions, Chargers, Vehicle, Import, Settings, Alerts
@@ -259,6 +260,51 @@ calculé par la borne, indépendant de l'export ligne à ligne :
 > **Comparer les périodes en kWh, pas en €.** L'ère UDP paraît moins chère que
 > l'ère XLSX pour une raison qui n'existe pas. L'énergie est exacte des deux côtés.
 
+## Maintenance de la base SQLite (v1.11.0)
+
+Carte **Maintenance de la base** en bas de Paramètres, logique dans
+`backend/app/maintenance.py`, routes `/api/db/*` en fin de `main.py`.
+
+**La sauvegarde passe par `sqlite3.Connection.backup()`, jamais par une copie
+de fichier.** Le poller écrit pendant le téléchargement : une copie brute peut
+attraper la base au milieu d'une transaction. Bénéfice annexe, l'API de
+sauvegarde ne dépend pas du binaire `sqlite3` — absent de l'image Docker,
+contrairement à ce que suppose `scripts/backup.sh`.
+
+**La restauration ne bascule pas à chaud : elle arrête le processus.** Après
+`os.replace`, `maintenance.schedule_exit()` fait un `os._exit(0)` en différé ;
+`restart: unless-stopped` relance le container et toute la réinitialisation
+repasse par le `lifespan` normal. L'alternative — `engine.dispose()` sous les
+requêtes en vol — coûtait beaucoup de code fragile pour une dizaine de secondes
+d'indisponibilité sur une opération lancée à la main. `os._exit` court-circuite
+volontairement les hooks d'arrêt : ils toucheraient la base qu'on vient de
+remplacer.
+
+### Points d'attention
+
+- **L'instantané préalable est l'annulation.** `backups/pre_restore_*.sqlite3`,
+  écrit avant la moindre modification, 5 conservés. La rétention de
+  `scripts/backup.sh` filtre sur `evstats_*.db` et ne les verra jamais : la
+  purge est faite dans `_prune_pre_restore()`, pas par le cron.
+- **Un schéma antérieur est accepté.** Seule `chargingsession` est exigée ;
+  `create_db()` et `_migrate()` complètent au redémarrage. Refuser une
+  sauvegarde de v1.9 la rendrait inutile le jour où elle sert.
+- **`active_charges.json` est purgé à la restauration** — une charge en vol
+  appartient à la base qu'on vient de remplacer.
+- **Une base corrompue lève au lieu de répondre.** `PRAGMA integrity_check` ne
+  renvoie pas toujours un verdict négatif : sur une base franchement abîmée il
+  lève `sqlite3.DatabaseError`. Les deux voies doivent mener au même refus.
+- **`vacuum_recommended` exige 512 Ko ET 20 %** de pages libres. Le ratio seul
+  se lèverait en permanence sur une base de quelques centaines de kilo-octets.
+  Sur cette installation la recommandation ne se lèvera presque jamais : c'est
+  la bonne réponse, pas une fonction inerte — le bouton reste actif.
+- **Aucune authentification dans l'app.** `/api/db/restore` est la première
+  route capable de tout remplacer d'un appel, d'où le champ `confirm` devant
+  valoir littéralement `RESTAURER` et l'instantané systématique.
+- **Les horodatages de maintenance vivent dans `/app/data/maintenance.json`**,
+  hors de la base : « quand ai-je restauré » n'a pas sa place dans ce que la
+  restauration remplace.
+
 ## Préconditionnement habitacle (v1.10.0)
 
 Les sessions courtes du matin sont les cycles de chauffage/dégivrage programmés
@@ -351,11 +397,15 @@ utile, puisqu'à nombre de trajets variable elle ne dépend que du froid.
    > journal de notifications) ; il a fallu réécrire la tête et force-pusher.
    > Le `.gitignore` couvre désormais la base, l'état d'exécution et `images/`,
    > mais l'habitude reste la seule vraie protection.
-5. **Tests UI** — impossible depuis cet environnement de dev ; déployer sur la VM et vérifier en navigateur
-6. **Dépendances Python** — `requirements.txt` épingle aussi `pydantic` : `sqlmodel==0.0.21`
+5. **README bilingue** — deux sections seulement : `## 🇬🇧 English` (résumé autonome)
+   puis `## 🇫🇷 Français` (documentation complète, titres en `###`/`####`). Ne rien
+   ajouter en français dans le bloc anglais, légendes de captures comprises.
+   Les captures vivent dans `docs/screenshots/`, référencées en chemins relatifs.
+6. **Tests UI** — impossible depuis cet environnement de dev ; déployer sur la VM et vérifier en navigateur
+7. **Dépendances Python** — `requirements.txt` épingle aussi `pydantic` : `sqlmodel==0.0.21`
    ne démarre plus avec pydantic ≥ 2.12. Avant de relâcher une borne, vérifier qu'un
    `pip install -r requirements.txt` neuf produit encore un container qui démarre.
-7. **Dépendances frontend** — le build utilise `npm ci` et `frontend/package-lock.json`
+8. **Dépendances frontend** — le build utilise `npm ci` et `frontend/package-lock.json`
    est committé. Toute modification de `package.json` impose de régénérer le lockfile
    (`npm install` en local) et de le committer, sinon le build casse sur la VM.
-8. **Pas de pip global sur la VM** — utiliser `docker run --rm -v $(pwd):/app -w /app python:3.12-slim`
+9. **Pas de pip global sur la VM** — utiliser `docker run --rm -v $(pwd):/app -w /app python:3.12-slim`

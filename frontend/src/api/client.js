@@ -399,3 +399,67 @@ export async function fetchVersion() {
   const { data } = await api.get('/version')
   return data.version
 }
+
+
+// ── Maintenance de la base SQLite ─────────────────────────────────────────────
+
+/**
+ * État de la base : taille, espace récupérable, intégrité, lignes par table,
+ * dates des dernières opérations de maintenance.
+ */
+export async function fetchDbStats() {
+  const { data } = await api.get('/db/stats')
+  return data
+}
+
+/** Compacte la base (VACUUM + PRAGMA optimize). 409 si le poller tient le verrou. */
+export async function vacuumDb() {
+  const { data } = await api.post('/db/vacuum')
+  return data
+}
+
+/**
+ * URL de téléchargement direct d'une sauvegarde.
+ *
+ * On laisse le navigateur télécharger plutôt que de passer par axios : pas de
+ * blob à reconstituer en mémoire, et surtout pas de timeout de 30 s sur un
+ * fichier qui peut faire plusieurs dizaines de mégaoctets avec les photos.
+ */
+export function dbBackupUrl(includeImages = false) {
+  return `/api/db/backup${includeImages ? '?include_images=true' : ''}`
+}
+
+/** Valide une sauvegarde et résume son contenu, sans rien écrire côté serveur. */
+export async function inspectDbBackup(file) {
+  const form = new FormData()
+  form.append('file', file)
+  const { data } = await api.post('/db/restore/inspect', form, { timeout: 120000 })
+  return data
+}
+
+/**
+ * Restaure une sauvegarde. Le backend répond 202 puis s'arrête : le container
+ * redémarre et l'API revient au bout de quelques secondes.
+ */
+export async function restoreDb(file, { confirm, restoreImages = true }) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('confirm', confirm)
+  form.append('restore_images', String(restoreImages))
+  const { data } = await api.post('/db/restore', form, { timeout: 120000 })
+  return data
+}
+
+/** Sonde /api/version jusqu'à ce que l'API réponde de nouveau (après restauration). */
+export async function waitForApi({ timeoutMs = 90000, intervalMs = 1500 } = {}) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const { data } = await api.get('/version', { timeout: 3000 })
+      return data.version
+    } catch {
+      await new Promise((r) => setTimeout(r, intervalMs))
+    }
+  }
+  throw new Error("L'API n'est pas revenue dans le délai imparti.")
+}
