@@ -26,6 +26,8 @@ import WifiOffIcon        from '@mui/icons-material/WifiOff'
 import BoltIcon           from '@mui/icons-material/Bolt'
 import CheckCircleIcon    from '@mui/icons-material/CheckCircle'
 import PhotoCameraIcon    from '@mui/icons-material/PhotoCamera'
+import VisibilityIcon     from '@mui/icons-material/Visibility'
+import VisibilityOffIcon  from '@mui/icons-material/VisibilityOff'
 import {
   fetchChargers, createCharger, updateCharger, deleteCharger,
   testChargerPreSave, fetchChargerStatus, fetchAllChargersLive,
@@ -35,6 +37,37 @@ import {
 const EMPTY_FORM = {
   name: '', ip: '', password: '', serial: '', src_port: 6186,
   model: '', firmware: '', is_enabled: true,
+}
+
+/**
+ * Masquage de l'adresse IP et du numéro de série.
+ *
+ * Ces deux champs identifient le matériel et le réseau local. Ils se
+ * retrouvaient en clair sur les captures d'écran publiées dans le README,
+ * donc sur un dépôt public. On les masque par défaut, révélables d'un clic :
+ * l'IP reste nécessaire au diagnostic, elle ne doit simplement pas partir
+ * dans une capture sans qu'on l'ait voulu.
+ *
+ * On laisse visibles les deux premiers octets (universels sur un LAN) et les
+ * quatre derniers chiffres du série — qui figurent déjà dans le nom de la
+ * borne — pour que la carte reste lisible sans rien livrer d'identifiant.
+ */
+const DOT = '\u2022'
+
+export function maskIp(ip) {
+  if (!ip) return ip
+  const parts = String(ip).split('.')
+  if (parts.length !== 4) return DOT.repeat(8)        // FQDN ou IPv6 : tout masquer
+  return `${parts[0]}.${parts[1]}.${DOT.repeat(3)}.${DOT.repeat(3)}`
+}
+
+export function maskSerial(serial) {
+  if (!serial) return serial
+  const s = String(serial)
+  // Sous 9 caractères, garder les 4 derniers en révélerait presque autant
+  // qu'il en cache : on masque tout. Le série Morec en fait 16.
+  if (s.length < 9) return DOT.repeat(s.length)
+  return DOT.repeat(Math.min(s.length - 4, 12)) + s.slice(-4)
 }
 
 function fmtDate(iso) {
@@ -48,6 +81,9 @@ function fmtDate(iso) {
 // ── Carte d'une borne ─────────────────────────────────────────────────────────
 
 function ChargerCard({ charger, onEdit, onDelete, onRefresh, onImageUpload, status, statusLoading }) {
+  // Masqué par défaut : une capture d'écran prise sans y penser ne doit pas
+  // publier l'IP et le série. Le dévoilement est volontaire et non persistant.
+  const [revealed, setRevealed] = useState(false)
   const fileRef = useRef()
   const [imgKey, setImgKey] = useState(0)  // force reload image après upload
 
@@ -120,14 +156,26 @@ function ChargerCard({ charger, onEdit, onDelete, onRefresh, onImageUpload, stat
 
         {/* Infos borne */}
         <Stack spacing={0.5} sx={{ mb: 2 }}>
-          <Typography variant="body2" color="text.secondary">
-            <b style={{ color: '#fff' }}>{charger.ip}</b>
-            {charger.model && <> · {charger.model}</>}
-            {charger.firmware && <> · fw {charger.firmware}</>}
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            <Typography variant="body2" color="text.secondary">
+              <b style={{ color: '#fff' }}>{revealed ? charger.ip : maskIp(charger.ip)}</b>
+              {charger.model && <> · {charger.model}</>}
+              {charger.firmware && <> · fw {charger.firmware}</>}
+            </Typography>
+            <Tooltip title={revealed
+              ? 'Masquer l\'IP et le numéro de série'
+              : 'Afficher l\'IP et le numéro de série — à éviter avant une capture d\'écran'}>
+              <IconButton size="small" onClick={() => setRevealed((v) => !v)}
+                sx={{ p: 0.25, color: 'text.disabled' }}>
+                {revealed
+                  ? <VisibilityOffIcon sx={{ fontSize: 15 }} />
+                  : <VisibilityIcon sx={{ fontSize: 15 }} />}
+              </IconButton>
+            </Tooltip>
+          </Box>
           {charger.serial && (
             <Typography variant="caption" color="text.secondary" fontFamily="monospace">
-              Série : {charger.serial}
+              Série : {revealed ? charger.serial : maskSerial(charger.serial)}
             </Typography>
           )}
           <Typography variant="caption" color="text.secondary">

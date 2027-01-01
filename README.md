@@ -52,7 +52,7 @@ Two data acquisition modes are supported:
 **Véhicule — specs, photo, données WLTP constructeur, KPIs au kilomètre**
 ![Véhicule](https://github.com/user-attachments/assets/0961d5f1-fa46-4ff0-bc8b-ce9f449fd05d)
 
-**Chargeurs — configuration borne UDP, test de connexion** *(numéro de série et IP masqués)*
+**Chargeurs — configuration borne UDP, test de connexion** *(IP et numéro de série masqués par défaut depuis v1.10.10)*
 ![Chargeurs](https://github.com/user-attachments/assets/e08cffd6-3e6a-477f-b561-2c18a6638a8f)
 
 **Alertes — seuils kWh et € avec webhook**
@@ -793,6 +793,13 @@ git pull && docker compose up -d --build
   - **modèle de données** : la sémantique de `start_time` et `end_time` dépend de `source` — `udp` borne le courant, `xlsx` borne le branchement. C'est l'origine du biais tarifaire, ça n'était écrit nulle part
   - légendes des captures alignées sur l'interface actuelle
 - [x] Pas de wiki : le dépôt Gogs n'en expose pas, la documentation vit dans `README.md` (utilisateur) et `CLAUDE.md` (conception)
+
+### v1.10.10
+- [x] **Adresse IP et numéro de série masqués par défaut** sur la page Chargeurs
+  - ces deux champs identifient le matériel et le réseau local, et se retrouvaient en clair sur les captures d'écran publiées dans un README public
+  - affichés `192.168.•••.•••` et `••••••••••••9145` : les deux premiers octets sont universels sur un LAN, les quatre derniers chiffres figurent déjà dans le nom de la borne, donc la carte reste lisible sans rien livrer d'identifiant
+  - un œil révèle les valeurs complètes d'un clic — l'IP reste nécessaire au diagnostic, elle ne doit simplement pas partir dans une capture sans qu'on l'ait voulu
+  - le dévoilement n'est pas persistant : chaque rechargement repart masqué
 
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
