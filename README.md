@@ -253,7 +253,8 @@ evstats/
 │   │   ├── session_kind.py      # Détection préconditionnement habitacle (fonction pure)
 │   │   ├── udp_client.py        # Protocole UDP EVSEMaster (port 28376)
 │   │   └── charger_poller.py    # Poller asyncio : cache statut + détection sessions
-│   ├── migrate_utc_to_paris.py  # Migration one-shot : correction timezone UTC→Paris
+│   ├── fix_xlsx_timezone_shift.py  # One-shot v1.10.3 : réaligne les sessions XLSX sur la borne
+│   ├── migrate_utc_to_paris.py  # ⚠ One-shot FAUTIF (v1.9) — neutralisé, conservé pour mémoire
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
@@ -736,6 +737,16 @@ git pull && docker compose up -d --build
   - les dates partaient à chaque enregistrement, même inchangées : corriger le seul type d'une session suffisait à la décaler, et tronquait ses secondes au passage (le champ est à la minute)
   - les dates ne sont désormais envoyées que si elles ont changé, et sans conversion UTC
   - détecté par un contrôle de cohérence : deux sessions se chevauchaient sur une borne unique, ce qui est physiquement impossible
+
+### v1.10.3
+- [x] **Correctif — 412 sessions importées du XLSX étaient décalées** d'une heure en hiver, deux en été
+  - cause : `backend/migrate_utc_to_paris.py`, un one-shot d'avril 2026 écrit en supposant que la borne exportait en **UTC**
+  - **la borne Morec MC20CAPP exporte en heure locale Paris**, changement d'heure inclus — la conversion n'avait pas lieu d'être
+  - établi sans circularité : sur l'ère UDP (données jamais passées par l'import), l'écart borne↔evstats ne montre **aucun saut saisonnier** ; et une charge programmée à 08:00 ferme à `08:00:57` dans l'export de la borne
+  - l'énergie était intacte sur les 412 sessions — seules les heures divergeaient, donc la répartition HC/HP et les coûts
+  - réparé par `backend/fix_xlsx_timezone_shift.py` : dry-run par défaut, vérification contre l'export de la borne via `--xlsx`, écriture par `PATCH` pour que l'app recalcule elle-même tarifs, coût et type
+  - après correction : **412/412 sessions alignées à la seconde** sur l'export de la borne, 0 chevauchement sur 599 sessions ; coût de la période XLSX 889.52 € → 909.40 €
+  - le chemin d'import (`parser._parse_dt`) ne convertit aucun fuseau : les imports futurs étaient déjà corrects, seul le one-shot était en cause. Il est désormais neutralisé et refuse de s'exécuter
 
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE

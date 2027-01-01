@@ -160,6 +160,34 @@ changé — la condition n'est pas du confort, elle préserve la précision.
 > physiquement impossible. Le contrôle vaut pour tout l'historique — trier par
 > `start_time` et vérifier que chaque fin précède le début suivant.
 
+### La borne exporte en heure locale, pas en UTC (établi en v1.10.3)
+
+**La Morec MC20CAPP horodate et exporte en heure locale Paris, changement
+d'heure été/hiver inclus.** Aucune conversion de fuseau ne doit jamais être
+appliquée à l'import XLSX. `parser._parse_dt` se contente d'un
+`datetime.fromisoformat()` — c'est correct, ne pas « améliorer ».
+
+Preuves (janvier 2027, 412 sessions appariées par `record_id`) :
+
+- l'écart mensuel borne↔evstats sur l'**ère UDP** (avril→décembre 2026, données
+  jamais passées par l'import) ne montre **aucun saut saisonnier** : +0,4 à
+  +9,2 min, c'est-à-dire le seul délai de détection ;
+- une charge programmée à 08:00 ferme à `08:00:57` dans l'export de la borne ;
+- l'énergie est **identique sur les 412** — seules les heures divergeaient.
+
+> Le `record_id` n'est **pas** une référence UTC exploitable : sa partie epoch
+> est décalée d'un **+480 min constant (Asia/Shanghai)**, sans variation
+> saisonnière. Il sert d'ancre *relative* (la seconde exacte du début), jamais
+> de référence de fuseau.
+
+**L'incident :** `backend/migrate_utc_to_paris.py`, écrit en avril 2026 sur la
+prémisse inverse, a ajouté +1 h (hiver) ou +2 h (été) à 412 sessions importées.
+Le script est désormais **neutralisé** (il refuse de s'exécuter) et conservé
+pour mémoire. Réparation par `backend/fix_xlsx_timezone_shift.py` : dry-run par
+défaut, vérification contre l'export borne via `--xlsx`, `--apply` pour écrire,
+et l'écriture passe par `PATCH /api/sessions/{id}` pour que l'app recalcule
+elle-même HC/HP, coût et type.
+
 ## Préconditionnement habitacle (v1.10.0)
 
 Les sessions courtes du matin sont les cycles de chauffage/dégivrage programmés
