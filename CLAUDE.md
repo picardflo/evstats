@@ -282,6 +282,11 @@ remplacer.
 
 ### Points d'attention
 
+- **La carte ne porte que des chiffres et des boutons.** L'explication est dans
+  le README ; dans l'interface il ne reste que les infobulles et l'avertissement
+  du dialogue de restauration. C'est la deuxième fois que le réflexe se corrige
+  (Dashboard en v1.10.6, Paramètres en v1.11.1) : un pavé sous les commandes
+  écrase les commandes.
 - **L'instantané préalable est l'annulation.** `backups/pre_restore_*.sqlite3`,
   écrit avant la moindre modification, 5 conservés. La rétention de
   `scripts/backup.sh` filtre sur `evstats_*.db` et ne les verra jamais : la

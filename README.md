@@ -243,6 +243,10 @@ météo.
 Carte **Maintenance de la base** en bas de la page Paramètres : état du fichier,
 sauvegarde téléchargeable, `VACUUM`, restauration.
 
+> La carte ne porte que les chiffres et les boutons. L'explication vit ici —
+> dans l'interface, elle n'a que des infobulles et l'avertissement du dialogue
+> de restauration, au point de danger (v1.11.1).
+
 Trois partis pris, détaillés dans `backend/app/maintenance.py`.
 
 1. **La sauvegarde passe par l'API de sauvegarde en ligne de SQLite**
@@ -264,6 +268,10 @@ résume ce qu'il contient **sans rien écrire**, puis `/restore` exige la
 confirmation littérale `RESTAURER`. Une sauvegarde produite par un schéma
 antérieur est **acceptée**, pas refusée : `create_db()` et `_migrate()`
 complètent au redémarrage — la refuser la rendrait inutile le jour où elle sert.
+
+Supprimer des sessions laisse des pages libres dans le fichier : SQLite les
+réutilise mais ne rend pas la place au système. `VACUUM` reconstruit le fichier
+sans elles.
 
 > `VACUUM` n'est **recommandé** que si les pages libres dépassent à la fois
 > 512 Ko et 20 % du fichier. Sur une base de quelques centaines de sessions, la
@@ -899,6 +907,11 @@ git pull && docker compose up -d --build
   - archives ZIP contrôlées contre la traversée de chemin ; base corrompue rejetée par `integrity_check`, qui lève parfois au lieu de répondre
   - la restauration **arrête le processus** après avoir répondu : `restart: unless-stopped` relance le container et tout se réinitialise par le `lifespan` normal, plutôt que de jeter l'engine SQLAlchemy sous les requêtes en vol
   - `active_charges.json` purgé à la restauration : une charge en vol appartient à la base remplacée
+
+#### v1.11.1
+- [x] **Explication de la carte « Maintenance de la base » déplacée dans le README** — quatre paragraphes sous quatre boutons écrasaient les boutons, même travers qu'au Dashboard en v1.10.6
+  - ce qui reste utile au moment d'agir vit désormais dans les infobulles des boutons et dans l'avertissement du dialogue de restauration, c'est-à-dire au point de danger
+  - la carte ne porte plus que les quatre chiffres et les actions
 
 #### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE

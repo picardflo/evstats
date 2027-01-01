@@ -14,6 +14,12 @@
  * de départ programmées dans les minuteries de climatisation de la voiture,
  * détection automatique des créneaux récurrents, reclassement de l'historique.
  *
+ * v1.11.1 : l'explication de la carte « Maintenance de la base » est partie
+ * dans le README. Même raison qu'en v1.10.6 pour le Dashboard : quatre
+ * paragraphes sous quatre boutons écrasaient les boutons. Ce qui reste utile au
+ * moment d'agir vit dans les infobulles et dans l'avertissement du dialogue de
+ * restauration — au point de danger, pas au-dessus.
+ *
  * v1.11.0 : section « Maintenance de la base » — état SQLite, VACUUM,
  * sauvegarde téléchargeable et restauration. La restauration arrête le
  * processus backend après avoir répondu : le container redémarre et tout se
@@ -928,8 +934,7 @@ function DbMaintenance() {
       </Box>
 
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Toute l'application tient dans un seul fichier SQLite. Les sauvegardes produites ici
-        sont des instantanés cohérents, pris pendant que le poller écrit.
+        Toute l'application tient dans un seul fichier SQLite.
       </Typography>
 
       <Grid container spacing={2} sx={{ mb: 2 }}>
@@ -972,14 +977,22 @@ function DbMaintenance() {
       {busy && <LinearProgress sx={{ mb: 2 }} />}
 
       <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
-        <Button variant="contained" startIcon={<DownloadIcon />}
-          href={dbBackupUrl(false)} disabled={!!busy}>
-          Télécharger la base
-        </Button>
-        <Button variant="outlined" startIcon={<DownloadIcon />}
-          href={dbBackupUrl(true)} disabled={!!busy}>
-          Base + photos (.zip)
-        </Button>
+        <Tooltip title="Instantané cohérent, pris même si une charge est en cours d'enregistrement. Ne remplace pas le cron de scripts/backup.sh.">
+          <span>
+            <Button variant="contained" startIcon={<DownloadIcon />}
+              href={dbBackupUrl(false)} disabled={!!busy}>
+              Télécharger la base
+            </Button>
+          </span>
+        </Tooltip>
+        <Tooltip title="Base, photos de bornes et de véhicules, et un manifeste : version, date, empreinte SHA-256.">
+          <span>
+            <Button variant="outlined" startIcon={<DownloadIcon />}
+              href={dbBackupUrl(true)} disabled={!!busy}>
+              Base + photos (.zip)
+            </Button>
+          </span>
+        </Tooltip>
         <Tooltip title={stats.vacuum_recommended
           ? `${fmtBytes(stats.free_bytes)} de pages libres : le compactage vaut le coup.`
           : `Seulement ${fmtBytes(stats.free_bytes)} de pages libres — le compactage est possible, mais ne changera presque rien.`}>
@@ -995,36 +1008,15 @@ function DbMaintenance() {
           </span>
         </Tooltip>
         <Box sx={{ flexGrow: 1 }} />
-        <Button variant="outlined" color="error" startIcon={<RestoreIcon />}
-          onClick={() => setDialogOpen(true)} disabled={!!busy}>
-          Restaurer…
-        </Button>
+        <Tooltip title="Remplace la base par une sauvegarde. Un instantané de l'existant est conservé, et l'API redémarre.">
+          <span>
+            <Button variant="outlined" color="error" startIcon={<RestoreIcon />}
+              onClick={() => setDialogOpen(true)} disabled={!!busy}>
+              Restaurer…
+            </Button>
+          </span>
+        </Tooltip>
       </Stack>
-
-      <Divider sx={{ my: 2 }} />
-
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        <strong>Sauvegarde.</strong> L'instantané passe par l'API de sauvegarde en ligne de
-        SQLite, pas par une copie de fichier : il est cohérent même si une charge est en
-        cours d'enregistrement. Le ZIP ajoute les photos de bornes et de véhicules, plus un
-        manifeste (version, date, empreinte SHA-256).
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        <strong>Ça ne remplace pas le cron.</strong> <code>scripts/backup.sh</code> reste la
-        sauvegarde périodique sur la VM ; celle-ci est la sauvegarde ponctuelle, récupérée
-        sur son poste avant une manœuvre risquée.
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        <strong>Compactage.</strong> Supprimer des sessions laisse des pages libres dans le
-        fichier ; <code>VACUUM</code> le reconstruit sans elles. Sur une base de cette taille
-        le gain est généralement négligeable — le chiffre ci-dessus dit s'il y a lieu.
-      </Typography>
-      <Typography variant="body2" color="text.secondary">
-        <strong>Restauration.</strong> La base courante est d'abord copiée dans
-        {' '}<code>backups/pre_restore_*.sqlite3</code> — c'est l'annulation. L'API s'arrête
-        ensuite pour redémarrer proprement : quelques secondes d'indisponibilité, le temps
-        que Docker relance le container.
-      </Typography>
 
       <RestoreDialog
         open={dialogOpen}
