@@ -758,6 +758,13 @@ git pull && docker compose up -d --build
   - bandeau Dashboard, astérisque sur le récapitulatif annuel, chip sur les lignes concernées, colonne « Répartition HC/HP » à l'export CSV
 - [x] **Énergie vérifiée contre la borne elle-même** — les 4 mois entièrement XLSX tombent au centième face à l'écran « Statistiques › Mois » de l'app EVSEMaster, agrégat indépendant de l'export ligne à ligne
 
+### v1.10.5
+- [x] **Correctif — les tendances mois-à-mois affichaient −96 % chaque 1er du mois**
+  - cause : le mois courant, partiel, était comparé au mois précédent complet. Au 1er janvier, un seul jour (15,53 kWh) face à un décembre entier (384 kWh) donnait « −96 % » sur les quatre cartes, ce qui faisait croire à un effondrement là où il ne s'était rien passé
+  - comparaison désormais à **période égale** : les N premiers jours du mois courant face aux N premiers jours du mois précédent, l'infobulle nommant explicitement la période comparée
+  - en-dessous de 7 jours écoulés, plus aucune tendance n'est affichée : à 2 ou 3 jours la comparaison est honnête mais dénuée de sens pour un foyer qui ne charge pas tous les jours
+- [x] Captures d'écran EVSEMaster retirées du dépôt et ignorées (numéro de série, historique de charge et journal de notifications)
+
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)

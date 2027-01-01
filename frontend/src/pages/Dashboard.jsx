@@ -49,13 +49,13 @@ function formatMonthLabel(period) {
   return label.replace('.', '')
 }
 
-function Trend({ current, previous, unit = '', invert = false }) {
+function Trend({ current, previous, unit = '', invert = false, note = 'Mois précédent' }) {
   if (previous === 0 || current === previous) return <TrendingFlatIcon sx={{ fontSize: 18, color: 'text.secondary', verticalAlign: 'middle' }} />
   const pct = ((current - previous) / previous * 100).toFixed(1)
   const up = current > previous
   const good = invert ? !up : up
   return (
-    <MuiTooltip title={`Mois précédent : ${previous.toFixed(2)}${unit} (${up ? '+' : ''}${pct}%)`}>
+    <MuiTooltip title={`${note} : ${previous.toFixed(2)}${unit} (${up ? '+' : ''}${pct}%)`}>
       <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', ml: 0.5 }}>
         {up
           ? <TrendingUpIcon sx={{ fontSize: 18, color: good ? '#06d6a0' : '#e85d04', verticalAlign: 'middle' }} />
@@ -220,10 +220,47 @@ export default function Dashboard() {
   const estimatedPct = totals.energy > 0 ? (totals.estimated / totals.energy) * 100 : 0
   const hasEstimated = totals.estimated > 0.01
 
-  // Tendances : comparer les 2 derniers mois
-  const lastTwo = allMonthly.slice(-2)
-  const prevMonth = lastTwo.length === 2 ? lastTwo[0] : null
-  const currMonth = lastTwo.length >= 1 ? lastTwo[lastTwo.length - 1] : null
+  // Tendances mois-à-mois — comparaison à PÉRIODE ÉGALE.
+  //
+  // Comparer un mois courant partiel à un mois précédent complet affichait
+  // -96 % chaque 1er du mois (un jour de janvier contre tout décembre), ce qui
+  // faisait croire à un effondrement là où il ne s'était rien passé. On compare
+  // donc les N premiers jours du mois courant aux N premiers jours du mois
+  // précédent — et en-dessous de TREND_MIN_DAYS on n'affiche rien du tout,
+  // parce qu'à 2 ou 3 jours la comparaison est honnête mais dénuée de sens
+  // pour un foyer qui ne charge pas tous les jours.
+  const TREND_MIN_DAYS = 7
+  const monthTrend = useMemo(() => {
+    if (allMonthly.length < 2) return null
+    const curr = allMonthly[allMonthly.length - 1]
+    const prev = allMonthly[allMonthly.length - 2]
+    const [cy, cm] = curr.month.split('-').map(Number)
+    const today = new Date()
+    const isCurrentCalendarMonth = today.getFullYear() === cy && today.getMonth() + 1 === cm
+    const daysInCurr = new Date(cy, cm, 0).getDate()          // cm non décalé = dernier jour du mois
+    const elapsed = isCurrentCalendarMonth ? today.getDate() : daysInCurr
+
+    // Mois révolu : comparaison pleine, rien à découper.
+    if (elapsed >= daysInCurr) return { curr, prev, partial: false, elapsed: daysInCurr }
+    if (elapsed < TREND_MIN_DAYS) return null
+
+    const prevRows = allDaily.filter((d) =>
+      d.date.startsWith(prev.month) && Number(d.date.slice(8, 10)) <= elapsed)
+    if (prevRows.length === 0) return null
+
+    const partialPrev = prevRows.reduce((a, d) => ({
+      sessions:    a.sessions    + d.sessions,
+      energy_kwh:  a.energy_kwh  + d.energy_kwh,
+      cost_eur:    a.cost_eur    + d.cost_eur,
+      savings_eur: a.savings_eur + (d.savings_eur || 0),
+    }), { sessions: 0, energy_kwh: 0, cost_eur: 0, savings_eur: 0 })
+
+    return { curr, prev: partialPrev, partial: true, elapsed }
+  }, [allMonthly, allDaily])
+
+  const trendNote = monthTrend?.partial
+    ? `${monthTrend.elapsed} premiers jours du mois précédent`
+    : 'Mois précédent'
 
   const avgCostPerSession = totals.sessions > 0 ? totals.cost / totals.sessions : 0
   const avgKwhPerSession = totals.sessions > 0 ? totals.energy / totals.sessions : 0
@@ -273,7 +310,7 @@ export default function Dashboard() {
   if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 8 }}><CircularProgress /></Box>
   if (error) return <Alert severity="error">{error}</Alert>
 
-  const showTrend = view === 'monthly' && prevMonth && currMonth
+  const showTrend = view === 'monthly' && monthTrend
 
   return (
     <Box>
@@ -342,13 +379,13 @@ export default function Dashboard() {
           <Grid container spacing={2} sx={{ mb: 3 }}>
             <Grid item xs={6} sm={4} md={2}>
               <StatCard label="Sessions" value={totals.sessions} unit="" color="text.primary"
-                trend={showTrend && <Trend current={currMonth.sessions} previous={prevMonth.sessions} />}
+                trend={showTrend && <Trend current={monthTrend.curr.sessions} previous={monthTrend.prev.sessions} note={trendNote} />}
               />
             </Grid>
             <Grid item xs={6} sm={4} md={2}>
               <StatCard label="Énergie" value={totals.energy.toFixed(1)} unit="kWh" color={COLORS.energy}
                 sub={`~${avgKwhPerSession.toFixed(1)} kWh/session`}
-                trend={showTrend && <Trend current={currMonth.energy_kwh} previous={prevMonth.energy_kwh} unit=" kWh" />}
+                trend={showTrend && <Trend current={monthTrend.curr.energy_kwh} previous={monthTrend.prev.energy_kwh} unit=" kWh" note={trendNote} />}
               />
             </Grid>
             <Grid item xs={6} sm={4} md={2}>
@@ -364,13 +401,13 @@ export default function Dashboard() {
             <Grid item xs={6} sm={4} md={2}>
               <StatCard label="Coût total" value={totals.cost.toFixed(2)} unit="€" color={COLORS.cost}
                 sub={`${avgCostPerSession.toFixed(2)} €/session · ${(effectiveCostPerKwh * 100).toFixed(2)} c€/kWh`}
-                trend={showTrend && <Trend current={currMonth.cost_eur} previous={prevMonth.cost_eur} unit=" €" invert />}
+                trend={showTrend && <Trend current={monthTrend.curr.cost_eur} previous={monthTrend.prev.cost_eur} unit=" €" invert note={trendNote} />}
               />
             </Grid>
             <Grid item xs={6} sm={4} md={2}>
               <StatCard label="Économies vs 100% HP" value={totals.savings.toFixed(2)} unit="€" color={COLORS.savings}
                 sub={`grâce aux HC/Week-end/Mer`}
-                trend={showTrend && <Trend current={currMonth.savings_eur} previous={prevMonth.savings_eur} unit=" €" />}
+                trend={showTrend && <Trend current={monthTrend.curr.savings_eur} previous={monthTrend.prev.savings_eur} unit=" €" note={trendNote} />}
               />
             </Grid>
           </Grid>
