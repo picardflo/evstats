@@ -776,6 +776,12 @@ git pull && docker compose up -d --build
 - [x] **`.gitignore` durci** — `*.db` ne couvrait pas `db.sqlite3`, qui traînait non ignoré sur la VM avec `active_charges.json` et `images/`. Un `git add -A` lancé là-bas aurait publié la base entière sur le dépôt public
 - [x] Règle ajoutée dans CLAUDE.md : **ne jamais utiliser `git add -A` ni `git add .`** sur ce dépôt, ajouter les fichiers nommément. Le `.gitignore` est un filet, pas une protection
 
+### v1.10.8
+- [x] **Le backup couvre désormais les photos téléversées** — `scripts/backup.sh` ne sauvegardait que la base SQLite
+  - les visuels de bornes et de véhicules sont envoyés depuis l'interface et stockés hors base, dans le volume de données : une restauration rendait l'app fonctionnelle mais amnésique côté images
+  - tarball horodaté à côté du dump SQLite, même rétention de 30 jours, et dégradation propre si le dossier est vide ou absent
+  - chemin surchargeable par `IMAGES_DIR`, déduit de `DB_PATH` par défaut
+
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)

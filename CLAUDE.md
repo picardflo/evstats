@@ -73,7 +73,7 @@ frontend/public/
 
 scripts/
   scrape_ev_database.py  — Scraper ev-database.org (whitelist par marque/modèle)
-  backup.sh
+  backup.sh              — Backup quotidien : base SQLite + photos téléversées (images/)
 ```
 
 ## Protocole UDP — Borne Morec MC20CAPP
