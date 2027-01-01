@@ -247,8 +247,12 @@ calculé par la borne, indépendant de l'export ligne à ligne :
   recopié à la main.
 - `_build_stats()` agrège `estimated_kwh` / `estimated_sessions`, exposés sur
   `DailyStats` et `MonthlyStats`.
-- Dashboard : bandeau orange si la période affichée en contient, astérisque sur
-  les colonnes `% HC` et `Coût` du récapitulatif annuel.
+- **Paramètres → « Qualité de la répartition HC/HP »** (`SplitQualityInfo`) :
+  l'explication complète vit là, à côté des règles HC/HP qu'elle qualifie. Elle
+  se masque d'elle-même si l'historique ne contient plus d'estimé.
+- Dashboard : astérisque sur les colonnes `% HC` et `Coût` du récapitulatif
+  annuel, avec une note d'une ligne. Pas de pavé d'explication — il écrasait
+  les chiffres qu'il devait seulement nuancer (retiré en v1.10.6).
 - Sessions : chip « HC/HP estimée » sur les lignes XLSX.
 - Export CSV : colonne « Répartition HC/HP » (`mesurée` / `estimée (majorant)`).
 

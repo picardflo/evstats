@@ -765,6 +765,12 @@ git pull && docker compose up -d --build
   - en-dessous de 7 jours écoulés, plus aucune tendance n'est affichée : à 2 ou 3 jours la comparaison est honnête mais dénuée de sens pour un foyer qui ne charge pas tous les jours
 - [x] Captures d'écran EVSEMaster retirées du dépôt et ignorées (numéro de série, historique de charge et journal de notifications)
 
+### v1.10.6
+- [x] **Explication de la répartition HC/HP estimée déplacée vers Paramètres** — le bandeau occupait le haut du Dashboard et écrasait les chiffres qu'il devait seulement nuancer
+  - nouvelle section « Qualité de la répartition HC/HP », juste sous les règles HC/HP qu'elle qualifie : volume estimé, part de l'historique, sessions concernées, date de bascule vers la mesure directe, et les quatre points (pourquoi, effet, ce qui reste exact, pourquoi on ne corrige pas)
+  - la section se masque d'elle-même si l'historique ne contient plus d'estimé
+  - le Dashboard conserve l'astérisque sur le récapitulatif annuel, à l'endroit exact où les chiffres concernés s'affichent
+
 ### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
 - [ ] Comparaison coût électrique vs thermique (€/100km)

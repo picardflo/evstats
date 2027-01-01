@@ -13,6 +13,11 @@
  * v1.10.0 : section « Préconditionnement habitacle » — déclaration des heures
  * de départ programmées dans les minuteries de climatisation de la voiture,
  * détection automatique des créneaux récurrents, reclassement de l'historique.
+ *
+ * v1.10.6 : section « Qualité de la répartition HC/HP » — explique pourquoi le
+ * découpage HC/HP de l'historique importé est estimé et non mesuré. Elle vit
+ * ici, à côté des règles HC/HP qu'elle qualifie, plutôt que sur le Dashboard
+ * où le pavé d'explication écrasait les chiffres qu'il devait seulement nuancer.
  */
 import React, { useState, useEffect, useCallback } from 'react'
 import {
@@ -28,10 +33,12 @@ import SaveIcon from '@mui/icons-material/Save'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import AcUnitIcon from '@mui/icons-material/AcUnit'
 import QueryStatsIcon from '@mui/icons-material/QueryStats'
+import TimerOffIcon from '@mui/icons-material/TimerOff'
 import {
   fetchTariffConfig, fetchTariffPeriods, addTariffPeriod,
   deleteTariffPeriod, recalculateCosts, fetchTariffRule, updateTariffRule,
   fetchPrecondRule, updatePrecondRule, analyzePrecondSlots, reclassifySessions,
+  fetchMonthlyStats,
 } from '../api/client'
 
 const DAY_LABELS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim']
@@ -376,6 +383,8 @@ export default function Settings() {
       )}
 
       {/* Préconditionnement habitacle (v1.10.0) */}
+      <SplitQualityInfo />
+
       <PrecondSettings />
 
       {/* Dialog ajout période */}
@@ -412,6 +421,110 @@ export default function Settings() {
         </DialogActions>
       </Dialog>
     </Box>
+  )
+}
+
+
+/**
+ * Section « Qualité de la répartition HC/HP » (v1.10.6).
+ *
+ * La borne Morec horodate le BRANCHEMENT et le DÉBRANCHEMENT, pas la charge :
+ * sa colonne « Durée de charge » vaut exactement (fin - début) sur 494/494
+ * enregistrements de l'export. Comme la voiture a une minuterie calée juste
+ * après le début des heures creuses, l'énergie des sessions importées est
+ * étalée sur des heures de soirée où rien ne se consommait.
+ *
+ * Conséquence : leur coût est un majorant et leur part HC un minorant.
+ * L'ÉNERGIE, elle, est exacte — vérifiée au centième contre les agrégats
+ * calculés par la borne. D'où le conseil : comparer les périodes en kWh.
+ *
+ * Rien n'est corrigé : la vraie fenêtre de charge historique est perdue, une
+ * reconstruction ne serait plus une mesure. On se contente de le signaler.
+ */
+function SplitQualityInfo() {
+  const [stats, setStats] = useState(null)
+
+  useEffect(() => {
+    fetchMonthlyStats()
+      .then(setStats)
+      .catch(() => setStats([]))     // section informative : un échec la masque
+  }, [])
+
+  if (!stats || stats.length === 0) return null
+
+  const total = stats.reduce((a, r) => a + r.energy_kwh, 0)
+  const est   = stats.reduce((a, r) => a + (r.estimated_kwh || 0), 0)
+  const nEst  = stats.reduce((a, r) => a + (r.estimated_sessions || 0), 0)
+  if (est <= 0.01 || total <= 0) return null
+
+  const pct = (est / total) * 100
+  const mesuré = stats.filter((r) => (r.estimated_kwh || 0) === 0).map((r) => r.month)
+  const premierMesuré = mesuré.length > 0 ? mesuré.sort()[0] : null
+
+  return (
+    <Paper sx={{ p: 3, borderRadius: 3, mb: 3 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+        <TimerOffIcon sx={{ color: '#f59e0b' }} />
+        <Typography variant="h6" fontWeight={600}>Qualité de la répartition HC/HP</Typography>
+      </Box>
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Les règles ci-dessus ne s'appliquent correctement que si l'on sait <em>quand</em> la
+        voiture a réellement tiré du courant. Ce n'est pas le cas sur tout l'historique.
+      </Typography>
+
+      <Grid container spacing={2} sx={{ mb: 2 }}>
+        <Grid item xs={6} sm={3}>
+          <Typography variant="caption" color="text.secondary">Énergie estimée</Typography>
+          <Typography variant="h6" fontWeight={700} sx={{ color: '#f59e0b' }}>
+            {est.toFixed(0)} <Typography component="span" variant="body2" color="text.secondary">kWh</Typography>
+          </Typography>
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <Typography variant="caption" color="text.secondary">Part de l'historique</Typography>
+          <Typography variant="h6" fontWeight={700} sx={{ color: '#f59e0b' }}>
+            {pct.toFixed(0)} <Typography component="span" variant="body2" color="text.secondary">%</Typography>
+          </Typography>
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <Typography variant="caption" color="text.secondary">Sessions concernées</Typography>
+          <Typography variant="h6" fontWeight={700}>{nEst}</Typography>
+        </Grid>
+        <Grid item xs={6} sm={3}>
+          <Typography variant="caption" color="text.secondary">Mesuré depuis</Typography>
+          <Typography variant="h6" fontWeight={700} sx={{ color: '#06d6a0' }}>
+            {premierMesuré || '—'}
+          </Typography>
+        </Grid>
+      </Grid>
+
+      <Divider sx={{ my: 2 }} />
+
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        <strong>Pourquoi.</strong> La borne horodate le branchement et le débranchement,
+        pas la charge : sa durée déclarée vaut exactement (fin − début) sur la totalité de
+        l'export. Comme la voiture attend la minuterie calée après le début des heures
+        creuses, l'énergie des sessions importées est étalée sur des heures de soirée où
+        rien ne se consommait.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        <strong>Effet.</strong> Sur ces sessions, le coût est un <strong>majorant</strong> et
+        la part HC un <strong>minorant</strong>. Biais mesuré à <strong>+4,7 %</strong> en
+        recalculant 128 sessions récentes sur leur vraie fenêtre de charge. Les sessions
+        captées en direct par le poller UDP ne sont pas concernées.
+      </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        <strong>Ce qui reste exact.</strong> L'énergie, partout — vérifiée au centième contre
+        les agrégats calculés par la borne elle-même. C'est donc en <strong>kWh</strong>, et
+        non en euros, qu'il faut comparer deux périodes à cheval sur {premierMesuré || 'la bascule'}.
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        <strong>Pourquoi on ne corrige pas.</strong> La vraie fenêtre de charge historique est
+        perdue : la borne ne donne que branchement et débranchement. Toute correction serait
+        une reconstruction, pas une mesure, et remplacerait un biais connu et borné par un
+        chiffre faussement précis.
+      </Typography>
+    </Paper>
   )
 }
 

@@ -31,7 +31,6 @@ import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf'
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import BoltIcon from '@mui/icons-material/Bolt'
 import EvStationIcon from '@mui/icons-material/EvStation'
-import TimerOffIcon from '@mui/icons-material/TimerOff'
 import AcUnitIcon from '@mui/icons-material/AcUnit'
 import { fetchDailyStats, fetchMonthlyStats, fetchHourlyStats, checkAlerts, buildPdfReportUrl, fetchAllChargersLive, fetchActiveCharges, fetchPrecondStats } from '../api/client'
 
@@ -214,11 +213,6 @@ export default function Dashboard() {
     { energy: 0, cost: 0, duration: 0, hc: 0, hp: 0, sessions: 0, savings: 0, estimated: 0 }
   )
 
-  // Part de l'énergie dont la répartition HC/HP est estimée plutôt que mesurée
-  // (sessions importées du XLSX — la borne horodate le branchement, pas la charge).
-  // Le coût affiché est alors un majorant. Voir has_estimated_split() côté API.
-  const estimatedPct = totals.energy > 0 ? (totals.estimated / totals.energy) * 100 : 0
-  const hasEstimated = totals.estimated > 0.01
 
   // Tendances mois-à-mois — comparaison à PÉRIODE ÉGALE.
   //
@@ -411,34 +405,6 @@ export default function Dashboard() {
               />
             </Grid>
           </Grid>
-
-          {/* Avertissement : répartition HC/HP estimée sur une partie de la période.
-              La borne horodate le branchement et le débranchement, pas la charge ;
-              l'énergie est exacte, seule la ventilation HC/HP (et donc le coût) est
-              un majorant. Affiché seulement si la période affichée est concernée. */}
-          {hasEstimated && (
-            <Paper sx={{
-              p: 2, mb: 3, borderRadius: 3,
-              border: '1px solid rgba(245,158,11,0.45)',
-              background: 'linear-gradient(90deg, rgba(245,158,11,0.07) 0%, rgba(245,158,11,0.02) 100%)',
-              display: 'flex', alignItems: 'flex-start', gap: 1.5,
-            }}>
-              <TimerOffIcon sx={{ color: '#f59e0b', fontSize: 22, mt: '2px' }} />
-              <Box>
-                <Typography variant="body2" fontWeight={700} color="#f59e0b">
-                  Répartition HC/HP estimée sur {estimatedPct.toFixed(0)} % de l'énergie affichée
-                </Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                  Les sessions importées de la borne ({totals.estimated.toFixed(0)} kWh) sont
-                  horodatées du branchement au débranchement, pas sur la charge réelle :
-                  l'énergie est étalée sur des heures de soirée où la voiture attendait la
-                  minuterie de 23h41. L'énergie et les kWh sont exacts — le coût et la part HP
-                  sont des <strong>majorants</strong> (biais mesuré : +4,7 %). Les sessions UDP,
-                  postérieures à avril 2026, sont mesurées. Comparer les périodes en kWh.
-                </Typography>
-              </Box>
-            </Paper>
-          )}
 
           {/* Répartition HC/HP + graphique énergie */}
           <Grid container spacing={3} sx={{ mb: 3 }}>
