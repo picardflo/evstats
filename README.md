@@ -67,8 +67,14 @@ Two data acquisition modes are supported:
 **Alerts** — monthly kWh and € thresholds with webhook, Awtrix NG clocks
 ![Alerts](docs/screenshots/alerts.png)
 
-**Settings** — EDF tariffs, HC/HP rules, split quality, cabin preconditioning
+**Settings** — EDF tariffs, HC/HP rules, split quality, cabin preconditioning, database maintenance
 ![Settings](docs/screenshots/settings.png)
+
+**Database maintenance** — size, reclaimable space, uploaded photos, last backup; download, `VACUUM`, restore
+![Database maintenance](docs/screenshots/db-maintenance.png)
+
+**Restore** — the uploaded file is inspected and summarised before anything is written, and the destructive button stays disabled until `RESTAURER` is typed
+![Restore dialog](docs/screenshots/db-restore-dialog.png)
 
 ### Quick start
 
@@ -246,6 +252,10 @@ sauvegarde téléchargeable, `VACUUM`, restauration.
 > La carte ne porte que les chiffres et les boutons. L'explication vit ici —
 > dans l'interface, elle n'a que des infobulles et l'avertissement du dialogue
 > de restauration, au point de danger (v1.11.1).
+
+Les deux vues sont dans la [galerie](#english) : la carte elle-même, et le
+dialogue de restauration après inspection d'un fichier — on y voit le résumé du
+contenu et le bouton destructeur resté inactif faute de confirmation.
 
 Trois partis pris, détaillés dans `backend/app/maintenance.py`.
 
@@ -912,6 +922,12 @@ git pull && docker compose up -d --build
 - [x] **Explication de la carte « Maintenance de la base » déplacée dans le README** — quatre paragraphes sous quatre boutons écrasaient les boutons, même travers qu'au Dashboard en v1.10.6
   - ce qui reste utile au moment d'agir vit désormais dans les infobulles des boutons et dans l'avertissement du dialogue de restauration, c'est-à-dire au point de danger
   - la carte ne porte plus que les quatre chiffres et les actions
+
+#### v1.11.2
+- [x] **Captures à jour pour la maintenance de la base** — `docs/screenshots/`
+  - capture Paramètres refaite : elle montre désormais la carte « Maintenance de la base »
+  - deux vues ajoutées : la carte seule, et le dialogue de restauration après inspection d'un fichier — résumé du contenu affiché, bouton destructeur inactif tant que `RESTAURER` n'est pas saisi
+  - la documentation française renvoie à la galerie plutôt que de dupliquer les images
 
 #### À venir
 - [ ] Support du tarif Tempo EDF (Bleu/Blanc/Rouge) — nécessite intégration API RTE
